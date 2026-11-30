@@ -1,0 +1,11 @@
+build/
+DerivedData/
+*.xcodeproj
+Config/Local.xcconfig
+.venv/
+__pycache__/
+.pytest_cache/
+.impeccable/review/
+.impeccable/mocks/
+.superpowers/
+.DS_Store
