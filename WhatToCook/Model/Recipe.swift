@@ -21,9 +21,33 @@ nonisolated struct Nutrition: Codable, Sendable, Equatable {
     var protein: Double?
     var carbs: Double?
     var fat: Double?
+    var extra: JSONObject
 
-    init(kcal: Double? = nil, protein: Double? = nil, carbs: Double? = nil, fat: Double? = nil) {
+    private enum CodingKeys: String, CodingKey { case kcal, protein, carbs, fat }
+    private static let known: Set<String> = ["kcal", "protein", "carbs", "fat"]
+
+    init(kcal: Double? = nil, protein: Double? = nil, carbs: Double? = nil, fat: Double? = nil,
+         extra: JSONObject = [:]) {
         self.kcal = kcal; self.protein = protein; self.carbs = carbs; self.fat = fat
+        self.extra = extra
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kcal = try c.decodeIfPresent(Double.self, forKey: .kcal)
+        protein = try c.decodeIfPresent(Double.self, forKey: .protein)
+        carbs = try c.decodeIfPresent(Double.self, forKey: .carbs)
+        fat = try c.decodeIfPresent(Double.self, forKey: .fat)
+        extra = try decoder.decodeExtra(excluding: Self.known)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(kcal, forKey: .kcal)
+        try c.encodeIfPresent(protein, forKey: .protein)
+        try c.encodeIfPresent(carbs, forKey: .carbs)
+        try c.encodeIfPresent(fat, forKey: .fat)
+        try encoder.encodeExtra(extra, excluding: Self.known)
     }
 }
 
@@ -31,6 +55,28 @@ nonisolated struct RecipeSource: Codable, Sendable, Equatable {
     enum Kind: String, Codable, Sendable { case book, url }
     var kind: Kind
     var text: String
+    var extra: JSONObject
+
+    private enum CodingKeys: String, CodingKey { case kind, text }
+    private static let known: Set<String> = ["kind", "text"]
+
+    init(kind: Kind, text: String, extra: JSONObject = [:]) {
+        self.kind = kind; self.text = text; self.extra = extra
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(Kind.self, forKey: .kind)
+        text = try c.decode(String.self, forKey: .text)
+        extra = try decoder.decodeExtra(excluding: Self.known)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(text, forKey: .text)
+        try encoder.encodeExtra(extra, excluding: Self.known)
+    }
 }
 
 nonisolated struct IngredientLine: Codable, Sendable, Equatable {

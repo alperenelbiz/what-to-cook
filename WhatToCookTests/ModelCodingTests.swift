@@ -30,6 +30,21 @@ struct ModelCodingTests {
         #expect(lines.first?["amount"] as? String == "2")
     }
 
+    @Test func nestedUnknownKeysSurvive() throws {
+        let json = """
+        {"id":"1","name":"x","type":"main",
+         "nutrition":{"kcal":310,"fiber":3},
+         "source":{"kind":"book","text":"s. 84","page":84},
+         "created":"2026-11-30T10:00:00Z","updated":"2026-11-30T10:00:00Z"}
+        """
+        let recipe = try ModelCoding.decoder().decode(Recipe.self, from: Data(json.utf8))
+        let top = try object(try ModelCoding.encoder().encode(recipe))
+        let nutrition = try #require(top["nutrition"] as? [String: Any])
+        let source = try #require(top["source"] as? [String: Any])
+        #expect(nutrition["fiber"] as? Int == 3)
+        #expect(source["page"] as? Int == 84)
+    }
+
     @Test func absentOptionalsAreNotWritten() throws {
         let recipe = try ModelCoding.decoder().decode(Recipe.self, from: Data(recipeJSON.utf8))
         #expect(recipe.nutrition == nil && recipe.image == nil && recipe.source == nil && recipe.note == nil)
