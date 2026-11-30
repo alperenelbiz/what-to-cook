@@ -36,35 +36,39 @@ final class AppSession {
                                  iCloudDrive: { Self.isDebugBuild ? nil : UserFolder.iCloudDriveRoot() })
         needsFolder = setup.choice == .none
         folder = setup.choice.url
-        Self.prepare(setup, bookmark: bookmark, save: { [weak self] data in self?.store(data) })
+        let started = Self.prepare(setup, bookmark: bookmark, save: { [weak self] data in try? self?.store(data) })
+        accessed = started
     }
 
     private func readBookmark() -> Data? {
         bookmarkFile.map { try? Data(contentsOf: $0) } ?? UserDefaults.standard.data(forKey: Self.bookmarkKey)
     }
 
-    private func store(_ data: Data) {
+    private func store(_ data: Data) throws {
         if let bookmarkFile {
-            try? data.write(to: bookmarkFile)
+            try data.write(to: bookmarkFile)
         } else {
             UserDefaults.standard.set(data, forKey: Self.bookmarkKey)
         }
     }
 
     /// Only the Debug folder and the `-store` folder are made here; a folder the user picked is never made.
-    private nonisolated static func prepare(_ setup: UserFolderSetup, bookmark: Data?, save: (Data) -> Void) {
+    /// Returns the folder whose security-scoped access it started (the session stops it when the folder changes).
+    private nonisolated static func prepare(_ setup: UserFolderSetup, bookmark: Data?, save: (Data) -> Void) -> URL? {
         switch setup.choice {
         case .testRoot(let folder), .debugLocal(let folder):
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         case .iCloud(let folder), .picked(let folder):
-            _ = folder.startAccessingSecurityScopedResource()
+            let started = folder.startAccessingSecurityScopedResource()
             if let bookmark, UserFolder.url(fromBookmark: bookmark)?.stale == true,
                let fresh = try? UserFolder.bookmark(for: folder) {
                 save(fresh)
             }
+            return started ? folder : nil
         case .none:
             break
         }
+        return nil
     }
 
     /// Loads the folder of the launch, if there is one.
@@ -103,7 +107,7 @@ final class AppSession {
         let accessing = folder.startAccessingSecurityScopedResource()
         do {
             if making { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-            store(try UserFolder.bookmark(for: folder))
+            try store(UserFolder.bookmark(for: folder))
         } catch {
             if accessing { folder.stopAccessingSecurityScopedResource() }
             throw error

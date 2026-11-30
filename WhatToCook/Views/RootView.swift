@@ -37,7 +37,7 @@ struct RootView: View {
             if let model = session.model { Banners(model: model) }
         }
         .frame(minWidth: 900, minHeight: 560)
-        .sheet(isPresented: .constant(session.needsFolder || session.showsFolderSheet)) {
+        .sheet(isPresented: .constant(session.needsFolder)) {
             FolderSheet().environment(session)
         }
     }
