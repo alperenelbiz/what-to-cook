@@ -8,6 +8,8 @@ final class AppModel {
     /// Every ingredient by id, tombstones (`deleted`) included: the file needs them to merge. Views skip `deleted`.
     private(set) var ingredients: [String: Ingredient] = [:]
     private(set) var pantry: [String: PantryEntry] = [:]
+    /// Every shopping item by id, removed ones (tombstones) included: the file needs them to merge. Views skip `removed`.
+    private(set) var shopping: [String: ShoppingItem] = [:]
     private(set) var recipes: [String: Recipe] = [:]
     /// Files this run must not write, by path relative to the folder, with the Turkish reason.
     private(set) var readOnly: [String: String] = [:]
@@ -23,10 +25,14 @@ final class AppModel {
     // Versions and unknown keys of the files, kept so a rewrite does not lose them (spec 7.2).
     @ObservationIgnored private var ingredientsFileInfo = IngredientsFile()
     @ObservationIgnored private var pantryFileInfo = PantryFile()
+    @ObservationIgnored private var shoppingFileInfo = ShoppingFile()
+    /// How long the "Geri al" bar of a check stays.
+    @ObservationIgnored private let undoWindow: Duration
 
-    init(store: RecipeStore, now: @escaping () -> Date = Date.init) {
+    init(store: RecipeStore, now: @escaping () -> Date = Date.init, undoWindow: Duration = .seconds(4)) {
         self.store = store
         self.now = now
+        self.undoWindow = undoWindow
     }
 
     func imageVersion(_ recipeId: String) -> Int { imageVersions[recipeId, default: 0] }
@@ -103,6 +109,12 @@ final class AppModel {
         pantry = EntryMerge.merge(pantry, file.items)
     }
 
+    private func mergeShopping(_ file: ShoppingFile) {
+        shoppingFileInfo = file
+        let disk = Dictionary(file.items.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        shopping = EntryMerge.merge(shopping, disk)
+    }
+
     /// Blocks an edit of a read-only file and says why.
     private func isBlocked(_ path: String) -> Bool {
         guard let reason = readOnly[path] else { return false }
@@ -121,6 +133,7 @@ final class AppModel {
             let snapshot = try await store.load()
             mergeIngredients(snapshot.ingredients)
             mergePantry(snapshot.pantry)
+            mergeShopping(snapshot.shopping)
             // Recipes with a queued job keep the memory version (a pending delete stays deleted).
             var merged = snapshot.recipes.filter { pendingRecipes[$0.key] == nil }
             for id in pendingRecipes.keys { merged[id] = recipes[id] }
@@ -152,20 +165,34 @@ final class AppModel {
 
     // MARK: Pantry
 
+    /// Marking an ingredient present also takes its live item off the shopping list (unless `shopping.json` is
+    /// read-only: the pantry is still written, the list stays as it is). Marking it missing adds nothing to the list.
     func setPresent(_ ingredientId: String, _ present: Bool) async {
         guard !isBlocked(FolderLayout.pantryName) else { return }
         pantry[ingredientId] = PantryEntry(present: present, changed: stamp(after: pantry[ingredientId]?.changed),
                                            extra: pantry[ingredientId]?.extra ?? [:])
-        await savePantry()
+        var listed = false
+        if present, readOnly[FolderLayout.shoppingName] == nil, var item = shopping[ingredientId], !item.removed {
+            item.removed = true
+            item.changed = stamp(after: item.changed)
+            shopping[ingredientId] = item
+            listed = true
+        }
+        await saveFiles(pantry: true, shopping: listed)
     }
 
+    /// Writes the files from memory in ONE job on the serial path, pantry first, so no other job runs between the two
+    /// writes. Each file is built when the job runs, so it carries every edit made while the job was queued.
     @discardableResult
-    private func savePantry() async -> Bool {
+    private func saveFiles(pantry savesPantry: Bool, shopping savesShopping: Bool) async -> Bool {
         await serial {
-            var file = self.pantryFileInfo
-            file.items = self.pantry
             do {
-                self.mergePantry(try await self.store.savePantry(file))
+                if savesPantry {
+                    var file = self.pantryFileInfo
+                    file.items = self.pantry
+                    self.mergePantry(try await self.store.savePantry(file))
+                }
+                if savesShopping { try await self.writeShopping() }
                 return true
             } catch {
                 await self.reload()
@@ -173,6 +200,145 @@ final class AppModel {
                 return false
             }
         }
+    }
+
+    /// Only inside a serial job.
+    private func writeShopping() async throws {
+        var file = shoppingFileInfo
+        file.items = shopping.values.sorted { $0.id < $1.id }
+        mergeShopping(try await store.saveShopping(file))
+    }
+
+    // MARK: Shopping list
+
+    /// What one check changed, so "Geri al" can put it back.
+    struct ShoppingUndo: Equatable {
+        let itemId: String
+        let previousItem: ShoppingItem
+        /// The pantry entry before the check; nil when there was none or the check did not touch the pantry.
+        let previousPantry: PantryEntry?
+    }
+
+    /// The last check, while its "Geri al" bar shows (`undoWindow`).
+    private(set) var pendingUndo: ShoppingUndo?
+    /// Whether `pendingUndo`'s check wrote the pantry (the item had a live ingredient). Set with `pendingUndo`.
+    @ObservationIgnored private var undoTouchesPantry = false
+    @ObservationIgnored private var undoExpiry: Task<Void, Never>?
+
+    /// The text of the "Geri al" bar.
+    var undoText: String? {
+        guard let undo = pendingUndo else { return nil }
+        if undoTouchesPantry, let id = undo.previousItem.ingredientId, let ingredient = ingredients[id] {
+            return "\(ingredient.name) artık kilerde"
+        }
+        return "\(undo.previousItem.text ?? "") listeden çıktı"
+    }
+
+    /// The ingredient an item stands for, when it is live; a deleted or unknown one is nil (the item is then free text).
+    private func liveIngredient(of item: ShoppingItem) -> Ingredient? {
+        guard let id = item.ingredientId, let ingredient = ingredients[id], !ingredient.deleted else { return nil }
+        return ingredient
+    }
+
+    /// Adds the recipe's missing ingredients. False when nothing was changed (file blocked, no such recipe, every
+    /// missing one already listed for it, save failed); `message` says why when the user must know.
+    @discardableResult
+    func addMissing(of recipeId: String) async -> Bool {
+        guard !isBlocked(FolderLayout.shoppingName), let recipe = recipes[recipeId] else { return false }
+        let missing = Readiness.of(recipe, ingredients: ingredients, pantry: pantry).missing
+        let updated = ShoppingRules.addMissing(missing, recipeId: recipeId, to: shopping, stamp: stamp(after:))
+        guard updated != shopping else { return false }
+        shopping = updated
+        return await saveFiles(pantry: false, shopping: true)
+    }
+
+    /// Adds a free-text item. False when nothing was changed (file blocked, text empty or already listed, save failed).
+    @discardableResult
+    func addFree(_ text: String) async -> Bool {
+        guard !isBlocked(FolderLayout.shoppingName) else { return false }
+        let updated = ShoppingRules.addFree(text, to: shopping, id: UUID().uuidString.lowercased(), now: now())
+        guard updated != shopping else { return false }
+        shopping = updated
+        return await saveFiles(pantry: false, shopping: true)
+    }
+
+    /// Adds an ingredient with no recipe. False when nothing was changed (file blocked, ingredient deleted or
+    /// unknown, already listed, save failed).
+    @discardableResult
+    func addToList(ingredientId: String) async -> Bool {
+        guard !isBlocked(FolderLayout.shoppingName) else { return false }
+        guard let ingredient = ingredients[ingredientId], !ingredient.deleted else { return false }
+        if let item = shopping[ingredientId], !item.removed { return false }
+        shopping[ingredientId] = ShoppingItem(id: ingredientId, ingredientId: ingredientId, text: ingredient.name,
+                                              changed: stamp(after: shopping[ingredientId]?.changed))
+        return await saveFiles(pantry: false, shopping: true)
+    }
+
+    /// Takes the item off the list. An item with a live ingredient also marks it present in the pantry; both files
+    /// are written in one job. The "Geri al" bar shows for `undoWindow`.
+    func check(_ itemId: String) async {
+        guard !isBlocked(FolderLayout.shoppingName), let previous = shopping[itemId], !previous.removed else { return }
+        let ingredient = liveIngredient(of: previous)
+        if ingredient != nil, isBlocked(FolderLayout.pantryName) { return }
+        var item = previous
+        item.removed = true
+        item.changed = stamp(after: previous.changed)
+        shopping[itemId] = item
+        var previousPantry: PantryEntry?
+        if let ingredient {
+            previousPantry = pantry[ingredient.id]
+            pantry[ingredient.id] = PantryEntry(present: true, changed: stamp(after: previousPantry?.changed),
+                                                extra: previousPantry?.extra ?? [:])
+        }
+        showUndo(ShoppingUndo(itemId: itemId, previousItem: previous, previousPantry: previousPantry),
+                 touchesPantry: ingredient != nil)
+        await saveFiles(pantry: ingredient != nil, shopping: true)
+    }
+
+    private func showUndo(_ undo: ShoppingUndo?, touchesPantry: Bool = false) {
+        undoExpiry?.cancel()
+        undoExpiry = nil
+        pendingUndo = undo
+        undoTouchesPantry = touchesPantry
+        guard let undo else { return }
+        let window = undoWindow
+        undoExpiry = Task { [weak self] in
+            try? await Task.sleep(for: window)
+            // A newer check cancelled this task; the equality check also covers a cancel that came too late.
+            guard !Task.isCancelled, let self, self.pendingUndo == undo else { return }
+            self.showUndo(nil)
+        }
+    }
+
+    /// Puts back what the last check changed, with fresh stamps so the restore wins every merge. The pantry is written
+    /// only when the check wrote it.
+    func undoCheck() async {
+        guard let undo = pendingUndo else { return }
+        let touchesPantry = undoTouchesPantry
+        let ingredientId = undo.previousItem.ingredientId
+        guard !isBlocked(FolderLayout.shoppingName) else { return }
+        if touchesPantry, isBlocked(FolderLayout.pantryName) { return }
+        showUndo(nil)
+        var item = undo.previousItem
+        item.changed = stamp(after: shopping[undo.itemId]?.changed)
+        shopping[undo.itemId] = item
+        if touchesPantry, let ingredientId {
+            // No entry before the check: the ingredient goes back to missing (the pantry has no tombstones).
+            let before = undo.previousPantry
+            pantry[ingredientId] = PantryEntry(present: before?.present ?? false,
+                                               changed: stamp(after: pantry[ingredientId]?.changed),
+                                               extra: before?.extra ?? [:])
+        }
+        await saveFiles(pantry: touchesPantry, shopping: true)
+    }
+
+    /// Takes the item off the list without touching the pantry.
+    func removeFromList(_ itemId: String) async {
+        guard !isBlocked(FolderLayout.shoppingName), var item = shopping[itemId], !item.removed else { return }
+        item.removed = true
+        item.changed = stamp(after: item.changed)
+        shopping[itemId] = item
+        await saveFiles(pantry: false, shopping: true)
     }
 
     // MARK: Ingredients
@@ -301,6 +467,19 @@ final class AppModel {
                 self.endRecipeJob(id)
             } catch {
                 self.endRecipeJob(id)
+                await self.reload()
+                self.fail(error)
+                return
+            }
+            // Only once the recipe is gone: a failed delete brings the recipe back and leaves the list as it was.
+            // Done inside the job, on memory as it is then, so list edits made while the job was queued are kept.
+            guard self.readOnly[FolderLayout.shoppingName] == nil else { return }
+            let updated = ShoppingRules.removingRecipe(id, from: self.shopping, stamp: self.stamp(after:))
+            guard updated != self.shopping else { return }
+            self.shopping = updated
+            do {
+                try await self.writeShopping()
+            } catch {
                 await self.reload()
                 self.fail(error)
             }
