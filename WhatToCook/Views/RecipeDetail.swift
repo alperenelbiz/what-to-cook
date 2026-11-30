@@ -1,10 +1,13 @@
 import SwiftUI
+import QuickLook
 
 /// The recipe page: photo, facts, nutrition, ingredient groups and steps (DESIGN.md, Mac detail).
 struct RecipeDetail: View {
     let recipe: Recipe
     let model: AppModel
     @Environment(\.openURL) private var openURL
+    /// The photo shown whole in Quick Look (zoom, full screen) after a click on the cropped one.
+    @State private var fullPhoto: URL?
 
     private var groups: LineGroups {
         Readiness.lineGroups(recipe, ingredients: model.ingredients, pantry: model.pantry)
@@ -18,11 +21,20 @@ struct RecipeDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if let image = recipe.image {
-                    RecipePhoto(url: model.imageURL(image), maxPixels: 1600, version: model.imageVersion(recipe.id))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 240)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .accessibilityHidden(true)
+                    let url = model.imageURL(image)
+                    Button {
+                        if FileManager.default.fileExists(atPath: url.path) { fullPhoto = url }
+                    } label: {
+                        RecipePhoto(url: url, maxPixels: 1600, version: model.imageVersion(recipe.id))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 240)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Fotoğrafın tamamını göster")
+                    .accessibilityLabel("Fotoğrafın tamamını göster")
+                    .accessibilityIdentifier("recipe-photo")
                 }
                 Text(recipe.name).font(.largeTitle.bold())
                 facts
@@ -43,6 +55,7 @@ struct RecipeDetail: View {
             }
             .padding(32)
         }
+        .quickLookPreview($fullPhoto)
     }
 
     // MARK: Facts
