@@ -65,3 +65,35 @@ struct AppModelLifecycleTests {
         #expect(saved?.items["rice"]?.present == true)
     }
 }
+
+/// The pure decisions behind the folder store's step log.
+struct FolderStepLogTests {
+    @Test func transitionsNameTheFilesThatChanged() {
+        let t = FolderStore.transitions(
+            waiting: ["pantry.json", "recipes/a.json", "gone.json", "shopping.json"],
+            missing: ["shopping.json", "ingredients.json", "recipes/b.json", "other.txt"],
+            existing: ["pantry.json", "recipes/a.json", "shopping.json"])
+        // Turned cloud-only now: ingredients and recipe b; shopping was already waiting; other.txt has no kind.
+        #expect(t.notDownloaded == [.ingredients, .recipe])
+        // Arrived: pantry and recipe a (on disk now); gone.json is unknown.
+        #expect(t.arrived == [.pantry, .recipe])
+    }
+
+    @Test func aWaitingFileThatVanishedIsNotArrived() {
+        let t = FolderStore.transitions(waiting: ["pantry.json"], missing: [], existing: [])
+        #expect(t.arrived.isEmpty)
+        #expect(t.notDownloaded.isEmpty)
+    }
+
+    @Test func unchangedFilesGiveNothing() {
+        let t = FolderStore.transitions(waiting: ["shopping.json"], missing: ["shopping.json"], existing: ["shopping.json"])
+        #expect(t.notDownloaded.isEmpty && t.arrived.isEmpty)
+    }
+
+    @Test func folderReadCountsOnlyDownloadedEntryFiles() {
+        let existing: Set = ["ingredients.json", "pantry.json", "shopping.json", "recipes/a.json"]
+        #expect(FolderStore.downloadedEntryFiles(existing: existing, missing: ["shopping.json"]) == 2)
+        #expect(FolderStore.downloadedEntryFiles(existing: existing, missing: []) == 3)
+        #expect(FolderStore.downloadedEntryFiles(existing: [], missing: []) == 0)
+    }
+}

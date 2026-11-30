@@ -4,7 +4,7 @@ import SwiftUI
 struct WhatToCookApp: App {
     #if os(iOS)
     @Environment(\.scenePhase) private var scenePhase
-    @State private var wasActive = false
+    @State private var gate = ScenePhaseGate()
     #endif
     @State private var session: AppSession?
     #if os(macOS)
@@ -35,21 +35,23 @@ struct WhatToCookApp: App {
         #endif
         #if os(iOS)
         .onChange(of: scenePhase) { _, phase in
-            guard let model = session?.model else { return }
             switch phase {
             case .background:
+                gate.wentToBackground()
+                guard let model = session?.model else { return }
+                model.sceneWentToBackground()
                 // The task begins here, in this turn, before any hop; it ends when the queued writes end, or when the
                 // time runs out first (a change may then be lost; the next launch reads the files).
                 let saving = Self.beginBackgroundSave()
-                model.sceneWentToBackground()
                 Task {
                     await model.flush()
                     saving.finish()
                 }
             case .active:
-                // The first activation is the launch (its load runs in `start()`); later ones read again.
-                if wasActive { Task { await model.sceneBecameActive() } }
-                wasActive = true
+                // Only the return from the background reads again (not the launch, not an inactive blip).
+                if gate.becameActive(), let model = session?.model {
+                    Task { await model.sceneBecameActive() }
+                }
             default:
                 break
             }

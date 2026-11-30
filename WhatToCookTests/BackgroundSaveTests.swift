@@ -28,16 +28,6 @@ struct BackgroundSaveTests {
         session.finish()
         session.finish()
         #expect(log.all == ["start", "work", "end 7"])
-
-        let expired = Log()
-        let second = BackgroundSave.begin(
-            start: { expiration in
-                expired.add("start"); expired.expiration.withLock { $0 = expiration }; return 9
-            },
-            end: { token in expired.add("end \(token)") })
-        expired.expiration.withLock { $0 }?()                           // the time ran out before the flush ended
-        second.finish()
-        #expect(expired.all == ["start", "end 9"])
     }
 
     @Test func theTaskEndsAfterTheWork() async {

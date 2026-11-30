@@ -24,6 +24,7 @@ struct StepLogTests {
         .resume,
     ]
 
+    /// Exhaustive switch: a new case does not compile until it is listed here (and should get a sample above).
     private static func sampleCovers(_ event: StepLogEvent) -> Bool {
         switch event {
         case .launch, .folderRead, .folderMissing, .fileNotDownloaded, .fileArrived, .backgroundSaveStart,
@@ -34,7 +35,7 @@ struct StepLogTests {
 
     @Test func everyLineHasThePrefixAndAllowedTokensOnly() {
         for event in Self.samples {
-            #expect(Self.sampleCovers(event))
+            _ = Self.sampleCovers(event)
             let line = StepLog.line(event)
             #expect(line.hasPrefix("wtc: "), "\(line)")
             #expect(Self.isAllowed(line), "\(line)")

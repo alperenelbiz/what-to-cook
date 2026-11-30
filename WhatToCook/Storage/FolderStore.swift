@@ -77,16 +77,26 @@ actor FolderStore: RecipeStore {
     /// and the read itself. Kinds and counts only.
     private func noteStep(of snapshot: StoreSnapshot) {
         let missing = Set(readOnly.filter { $0.value == ReadOnlyReason.notDownloaded }.keys)
-        for path in missing.subtracting(waiting).sorted() {
-            if let file = StepLogFile(path: path) { StepLog.note(.fileNotDownloaded(file)) }
-        }
-        for path in waiting.subtracting(missing).sorted() where existing.contains(path) {
-            if let file = StepLogFile(path: path) { StepLog.note(.fileArrived(file)) }
-        }
+        let changes = Self.transitions(waiting: waiting, missing: missing, existing: existing)
+        changes.notDownloaded.forEach { StepLog.note(.fileNotDownloaded($0)) }
+        changes.arrived.forEach { StepLog.note(.fileArrived($0)) }
         waiting = missing
-        let files = [FolderLayout.ingredientsName, FolderLayout.pantryName, FolderLayout.shoppingName]
-            .filter { existing.contains($0) }.count
-        StepLog.note(.folderRead(files: files, recipes: snapshot.recipes.count))
+        StepLog.note(.folderRead(files: Self.downloadedEntryFiles(existing: existing, missing: missing),
+                                 recipes: snapshot.recipes.count))
+    }
+
+    /// Which files turned cloud-only (in `missing`, not in `waiting`) and which arrived (in `waiting`, no longer
+    /// `missing`, read from disk now: in `existing`), by kind, in path order. Paths of no known kind are left out.
+    nonisolated static func transitions(waiting: Set<String>, missing: Set<String>, existing: Set<String>)
+        -> (notDownloaded: [StepLogFile], arrived: [StepLogFile]) {
+        (missing.subtracting(waiting).sorted().compactMap { StepLogFile(path: $0) },
+         waiting.subtracting(missing).filter { existing.contains($0) }.sorted().compactMap { StepLogFile(path: $0) })
+    }
+
+    /// How many of the three entry files are on this device: read from disk, not only in iCloud.
+    nonisolated static func downloadedEntryFiles(existing: Set<String>, missing: Set<String>) -> Int {
+        [FolderLayout.ingredientsName, FolderLayout.pantryName, FolderLayout.shoppingName]
+            .filter { existing.contains($0) && !missing.contains($0) }.count
     }
 
     /// Reads one entry file after merging its conflict versions. Nil when it is missing or read-only (then recorded).
