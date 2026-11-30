@@ -75,4 +75,31 @@ final class TabsTests: PhoneUITestCase {
         XCTAssertTrue(app.staticTexts["Mercimek çorbası"].exists)
         shot("ara-not-recipe")
     }
+
+    func testDeletingARecipeLeavesItsPageInEveryTab() throws {
+        let app = launch()
+        let bar = app.tabBars.firstMatch
+        XCTAssertTrue(app.staticTexts["Mercimek köftesi"].waitForExistence(timeout: 10))
+        app.staticTexts["Mercimek köftesi"].tap()
+        XCTAssertTrue(app.buttons["recipe-menu"].waitForExistence(timeout: 10))
+        // The same recipe open in Ara.
+        bar.buttons["Ara"].tap()
+        XCTAssertTrue(app.staticTexts["Mercimek köftesi"].waitForExistence(timeout: 10))
+        app.staticTexts["Mercimek köftesi"].tap()
+        XCTAssertTrue(app.buttons["recipe-menu"].waitForExistence(timeout: 10))
+        // Delete it from the Tarifler page.
+        bar.buttons["Tarifler"].tap()
+        let menu = app.buttons["recipe-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        app.buttons["Sil"].tap()
+        XCTAssertTrue(app.staticTexts["Tarifi sil?"].waitForExistence(timeout: 5))
+        app.buttons.matching(identifier: "Sil").firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Tarifler"].waitForExistence(timeout: 10))
+        // Ara is on its list, not on a blank page.
+        bar.buttons["Ara"].tap()
+        XCTAssertTrue(app.navigationBars["Ara"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Mercimek çorbası"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["recipe-menu"].exists)
+    }
 }

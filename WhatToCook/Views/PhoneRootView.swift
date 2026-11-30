@@ -54,12 +54,20 @@ struct PhoneRootView: View {
         .tint(Palette.pulbiber)
         // Selecting the search tab opens its field (the field itself lives in that tab's stack).
         .tabViewSearchActivation(.searchTabSelection)
+        // A page whose recipe is gone (deleted here, on another device, or the folder changed) goes back to its list.
+        .onChange(of: session.model?.recipes.keys.sorted()) {
+            if let id = recipeID, session.model?.recipes[id] == nil { recipeID = nil }
+            if let id = foundID, session.model?.recipes[id] == nil { foundID = nil }
+        }
         .sheet(isPresented: $showsSettings) {
             SettingsView().environment(session)
         }
         .sheet(item: $form) { target in
             if let model {
-                RecipeForm(model: model, recipe: target.recipe, demo: target.demo) { recipeID = $0 }
+                RecipeForm(model: model, recipe: target.recipe, demo: target.demo) {
+                    // The form covers the tab it was opened from: show the saved recipe on that tab's stack.
+                    if tab == .search { foundID = $0 } else { recipeID = $0 }
+                }
             }
         }
         .sheet(isPresented: $showsNewIngredient) {
@@ -182,6 +190,7 @@ private struct PhoneRecipePage: View {
 
     var body: some View {
         RecipeDetail(recipe: recipe, model: model)
+            .bannered(model)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
