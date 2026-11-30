@@ -71,7 +71,7 @@ struct RecipeDetail: View {
 
     /// Under the checklist: adds the recipe's unlisted missing ingredients to the shopping list.
     @ViewBuilder private var missingButton: some View {
-        let state = ShoppingRules.button(missing: readiness.missing, items: model.shopping)
+        let state = ShoppingRules.button(missing: readiness.missing, items: model.shopping, recipeId: recipe.id)
         let reason = model.readOnly[FolderLayout.shoppingName]
         switch state {
         case .hidden:

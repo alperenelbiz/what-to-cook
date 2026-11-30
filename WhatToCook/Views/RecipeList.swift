@@ -75,10 +75,10 @@ struct RecipeList: View {
         }
     }
 
-    /// "Eksikleri listeye ekle" for a row whose recipe has missing ingredients not yet on the list.
+    /// "Eksikleri listeye ekle" for a row whose recipe has missing ingredients not yet on the list for it.
     @ViewBuilder private func addMissingAction(_ recipe: Recipe, _ model: AppModel) -> some View {
         let missing = Readiness.of(recipe, ingredients: model.ingredients, pantry: model.pantry).missing
-        if case .add = ShoppingRules.button(missing: missing, items: model.shopping) {
+        if case .add = ShoppingRules.button(missing: missing, items: model.shopping, recipeId: recipe.id) {
             Button("Eksikleri listeye ekle", systemImage: "cart.badge.plus") {
                 Task { await model.addMissing(of: recipe.id) }
             }

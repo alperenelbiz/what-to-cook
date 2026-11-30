@@ -104,11 +104,23 @@ struct ShoppingRulesTests {
     @Test func buttonStates() {
         let a = ing("a", "Süt"), b = ing("b", "Un")
         let none: [String: ShoppingItem] = [:]
-        #expect(ShoppingRules.button(missing: [a, b], items: none) == .add(2))
+        #expect(ShoppingRules.button(missing: [a, b], items: none, recipeId: "r1") == .add(2))
         let one = ShoppingRules.addMissing([a], recipeId: "r1", to: none, stamp: stamp)
-        #expect(ShoppingRules.button(missing: [a, b], items: one) == .add(1))
+        #expect(ShoppingRules.button(missing: [a, b], items: one, recipeId: "r1") == .add(1))
         let both = ShoppingRules.addMissing([b], recipeId: "r1", to: one, stamp: stamp)
-        #expect(ShoppingRules.button(missing: [a, b], items: both) == .onList)
-        #expect(ShoppingRules.button(missing: [], items: both) == .hidden)
+        #expect(ShoppingRules.button(missing: [a, b], items: both, recipeId: "r1") == .onList)
+        #expect(ShoppingRules.button(missing: [], items: both, recipeId: "r1") == .hidden)
+    }
+
+    /// 2026-11-30: a recipe whose missing ingredients are listed for another recipe can still add its name.
+    @Test func buttonCountsListedItemsWithoutThisRecipe() {
+        let a = ing("a", "Maydanoz"), b = ing("b", "Un")
+        let forSoup = ShoppingRules.addMissing([a], recipeId: "soup", to: [:], stamp: stamp)
+        #expect(ShoppingRules.button(missing: [a], items: forSoup, recipeId: "kofte") == .add(1))
+        #expect(ShoppingRules.button(missing: [a, b], items: forSoup, recipeId: "kofte") == .add(2))
+        let both = ShoppingRules.addMissing([a], recipeId: "kofte", to: forSoup, stamp: stamp)
+        #expect(both["a"]?.recipeIds == ["soup", "kofte"])
+        #expect(ShoppingRules.button(missing: [a], items: both, recipeId: "kofte") == .onList)
+        #expect(ShoppingRules.liveCount(both) == 1)
     }
 }

@@ -98,10 +98,15 @@ nonisolated enum ShoppingRules {
         }
     }
 
-    /// `n` = missing ingredients with no live item.
-    static func button(missing: [Ingredient], items: [String: ShoppingItem]) -> MissingButton {
+    /// `n` = missing ingredients with no live item, or with a live item that does not name `recipeId` yet (listed
+    /// for another recipe: adding puts this recipe's name under it, the list count stays). `.onList` when every
+    /// missing ingredient is listed for this recipe.
+    static func button(missing: [Ingredient], items: [String: ShoppingItem], recipeId: String) -> MissingButton {
         guard !missing.isEmpty else { return .hidden }
-        let n = missing.filter { items[$0.id].map(\.removed) ?? true }.count
+        let n = missing.filter { ingredient in
+            guard let item = items[ingredient.id], !item.removed else { return true }
+            return !item.recipeIds.contains(recipeId)
+        }.count
         return n == 0 ? .onList : .add(n)
     }
 
