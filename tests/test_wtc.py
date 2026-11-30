@@ -1,0 +1,194 @@
+import json
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+import wtc
+
+FIXTURE = Path(__file__).resolve().parent.parent / "WhatToCookTests/Fixtures/folder-basic"
+MERCIMEK = "0d4c5e1a-7b2f-4c3e-9a10-1f2e3d4c5b01"
+
+
+@pytest.fixture
+def folder(tmp_path):
+    dest = tmp_path / "What to Cook"
+    shutil.copytree(FIXTURE, dest)
+    return dest
+
+
+def write_recipe(tmp_path, lines, name="Test tarifi", **extra):
+    recipe = {"name": name, "type": "soup", "lines": lines, "steps": ["Pişir."], **extra}
+    path = tmp_path / "in.json"
+    path.write_text(json.dumps(recipe, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def ingredients(folder):
+    return json.loads((folder / "ingredients.json").read_text(encoding="utf-8"))
+
+
+def run(folder, *args):
+    return wtc.main(["--folder", str(folder), *args])
+
+
+def test_add_recipe_links_existing_ingredient_by_name(folder, tmp_path, capsys):
+    src = write_recipe(tmp_path, [
+        {"text": "1 bardak mercimek", "ingredient": "KIRMIZI MERCİMEK"},
+        {"text": "maydanoz", "ingredientId": "0d4c5e1a-7b2f-4c3e-9a10-1f2e3d4c5b03"},
+    ])
+    before = ingredients(folder)
+    assert run(folder, "add-recipe", str(src)) == 0
+    rid = capsys.readouterr().out.strip().splitlines()[-1]
+    recipe = json.loads((folder / "recipes" / f"{rid}.json").read_text(encoding="utf-8"))
+    assert recipe["lines"][0] == {"text": "1 bardak mercimek", "ingredientId": MERCIMEK}
+    assert ingredients(folder) == before
+
+
+def test_unknown_ingredient_fails_without_flag_and_writes_nothing(folder, tmp_path):
+    before = (folder / "ingredients.json").read_bytes()
+    recipes_before = sorted(os.listdir(folder / "recipes"))
+    src = write_recipe(tmp_path, [{"text": "tuz", "ingredient": "Tuz", "category": "spice"}])
+    assert run(folder, "add-recipe", str(src)) == 1
+    assert (folder / "ingredients.json").read_bytes() == before
+    assert sorted(os.listdir(folder / "recipes")) == recipes_before
+
+
+def test_create_ingredients_adds_with_changed(folder, tmp_path, capsys):
+    src = write_recipe(tmp_path, [
+        {"text": "tuz", "ingredient": "Tuz", "category": "spice"},
+        {"text": "1 tutam tuz", "ingredient": "tuz", "category": "spice"},
+    ])
+    assert run(folder, "add-recipe", str(src), "--create-ingredients") == 0
+    rid = capsys.readouterr().out.strip().splitlines()[-1]
+    entries = ingredients(folder)["ingredients"]
+    new = [e for e in entries if e["name"] == "Tuz"]
+    assert len(new) == 1 and new[0]["category"] == "spice"
+    assert wtc.DATE_RE.fullmatch(new[0]["changed"])
+    recipe = json.loads((folder / "recipes" / f"{rid}.json").read_text(encoding="utf-8"))
+    assert [l["ingredientId"] for l in recipe["lines"]] == [new[0]["id"]] * 2
+    assert recipe["version"] == 1 and recipe["id"] == rid
+    assert all("ingredient" not in l and "category" not in l for l in recipe["lines"])
+
+
+def test_existing_entries_untouched(folder, tmp_path):
+    before = ingredients(folder)["ingredients"]
+    src = write_recipe(tmp_path, [{"text": "tuz", "ingredient": "Tuz", "category": "spice"}])
+    assert run(folder, "add-recipe", str(src), "--create-ingredients") == 0
+    after = ingredients(folder)["ingredients"]
+    for old in before:
+        match = next(e for e in after if e["id"] == old["id"])
+        assert json.dumps(match, sort_keys=True) == json.dumps(old, sort_keys=True)
+    assert len(after) == len(before) + 1
+
+
+def test_retry_when_file_changes_between_read_and_write(folder, tmp_path, monkeypatch):
+    calls = []
+
+    def touch_once():
+        if calls:
+            return
+        calls.append(1)
+        data = ingredients(folder)
+        data["ingredients"].append(
+            {"id": "other-device", "name": "Kimyon", "category": "spice", "changed": "2026-11-30T10:00:00.000Z"})
+        (folder / "ingredients.json").write_text(json.dumps(data), encoding="utf-8")
+
+    monkeypatch.setattr(wtc, "_before_replace", touch_once)
+    src = write_recipe(tmp_path, [{"text": "tuz", "ingredient": "Tuz", "category": "spice"}])
+    assert run(folder, "add-recipe", str(src), "--create-ingredients") == 0
+    names = {e["name"] for e in ingredients(folder)["ingredients"]}
+    assert {"Kimyon", "Tuz"} <= names
+    assert not list(folder.glob("*.tmp*")) and not list(folder.glob(".*tmp*"))
+
+
+def test_gives_up_after_three_changes_and_writes_nothing(folder, tmp_path, monkeypatch):
+    count = []
+
+    def touch_always():
+        count.append(1)
+        data = ingredients(folder)
+        data["ingredients"].append(
+            {"id": f"x{len(count)}", "name": f"X{len(count)}", "category": "other",
+             "changed": "2026-11-30T10:00:00.000Z"})
+        (folder / "ingredients.json").write_text(json.dumps(data), encoding="utf-8")
+
+    monkeypatch.setattr(wtc, "_before_replace", touch_always)
+    recipes_before = sorted(os.listdir(folder / "recipes"))
+    src = write_recipe(tmp_path, [{"text": "tuz", "ingredient": "Tuz", "category": "spice"}])
+    assert run(folder, "add-recipe", str(src), "--create-ingredients") == 1
+    assert len(count) == 3
+    assert "Tuz" not in {e["name"] for e in ingredients(folder)["ingredients"]}
+    assert sorted(os.listdir(folder / "recipes")) == recipes_before
+
+
+def test_validate_reports_bad_type_and_empty_lines(tmp_path, capsys):
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps({"name": "X", "type": "pasta", "lines": [], "steps": ["a"]}), encoding="utf-8")
+    assert wtc.main(["validate", str(path)]) == 1
+    out = capsys.readouterr().out.strip().splitlines()
+    assert len(out) == 2
+    assert any("type" in l for l in out) and any("lines" in l for l in out)
+
+
+def test_folder_resolution_order(monkeypatch, tmp_path):
+    default = Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/What to Cook"
+    assert wtc.resolve_folder(None, {}) == default
+    assert wtc.resolve_folder(None, {"WTC_FOLDER": "/env"}) == Path("/env")
+    assert wtc.resolve_folder("/arg", {"WTC_FOLDER": "/env"}) == Path("/arg")
+
+
+def test_turkish_fold_matches_dotted_and_dotless_i(folder, tmp_path):
+    assert wtc.tr_fold("ISPANAK") == wtc.tr_fold("Ispanak")
+    assert wtc.tr_fold("İNCİR") == wtc.tr_fold("İncir")
+    assert wtc.tr_fold("İNCİR") != wtc.tr_fold("INCIR")
+    src = write_recipe(tmp_path, [{"text": "ince bulgur", "ingredient": "İNCE BULGUR"}])
+    assert run(folder, "add-recipe", str(src)) == 0
+    assert ingredients(folder)["ingredients"][1]["id"].endswith("b02")
+
+
+def test_ingredients_lists_live_sorted_by_category_then_name(folder, capsys):
+    data = ingredients(folder)
+    data["ingredients"].append({"id": "d", "name": "Eski", "category": "carb",
+                                "changed": "2026-11-01T10:00:00Z", "deleted": True})
+    (folder / "ingredients.json").write_text(json.dumps(data), encoding="utf-8")
+    assert run(folder, "ingredients") == 0
+    rows = [l.split("\t") for l in capsys.readouterr().out.strip().splitlines()]
+    assert [r[2] for r in rows] == ["Kırmızı mercimek", "İnce bulgur", "Maydanoz", "Taze soğan"]
+    assert [r[1] for r in rows] == ["protein", "carb", "vegetable", "vegetable"]
+    assert all(r[2] != "Eski" for r in rows)
+
+
+def test_refuses_ingredients_file_with_other_version(folder, tmp_path):
+    data = ingredients(folder)
+    data["version"] = 2
+    (folder / "ingredients.json").write_text(json.dumps(data), encoding="utf-8")
+    before = (folder / "ingredients.json").read_bytes()
+    src = write_recipe(tmp_path, [{"text": "tuz", "ingredient": "Tuz", "category": "spice"}])
+    assert run(folder, "add-recipe", str(src), "--create-ingredients") == 1
+    assert (folder / "ingredients.json").read_bytes() == before
+
+
+def test_add_recipe_never_overwrites_existing_recipe(folder, tmp_path):
+    existing = folder / "recipes" / "7a6f0c2e-5d1b-4e8a-b3c4-2a1b0c9d8e01.json"
+    before = existing.read_bytes()
+    src = write_recipe(tmp_path, [{"text": "x", "ingredientId": MERCIMEK}], id="7a6f0c2e-5d1b-4e8a-b3c4-2a1b0c9d8e01")
+    assert run(folder, "add-recipe", str(src)) == 1
+    assert existing.read_bytes() == before
+
+
+def test_photo_is_scaled_into_images(folder, tmp_path, capsys):
+    import subprocess
+    png = tmp_path / "big.png"
+    subprocess.run(["sips", "-s", "format", "png", "-z", "2400", "3200",
+                    "/System/Library/Desktop Pictures/Solid Colors/Black.png", "--out", str(png)],
+                   capture_output=True)
+    if not png.exists():
+        pytest.skip("no source image for sips")
+    src = write_recipe(tmp_path, [{"text": "x", "ingredientId": MERCIMEK}])
+    assert run(folder, "add-recipe", str(src), "--photo", str(png)) == 0
+    rid = capsys.readouterr().out.strip().splitlines()[-1]
+    assert (folder / "images" / f"{rid}.jpg").exists()
+    recipe = json.loads((folder / "recipes" / f"{rid}.json").read_text(encoding="utf-8"))
+    assert recipe["image"] == f"{rid}.jpg"

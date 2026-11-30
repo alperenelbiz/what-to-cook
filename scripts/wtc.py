@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""wtc.py: the only way Claude Code adds recipes to the What to Cook folder.
+
+Standard library only. It never edits or removes an existing entry or recipe, and never touches
+pantry.json or shopping.json. Every write is atomic (temp file, then rename).
+
+    uv run scripts/wtc.py [--folder PATH] ingredients
+    uv run scripts/wtc.py [--folder PATH] validate RECIPE.json
+    uv run scripts/wtc.py [--folder PATH] add-recipe RECIPE.json [--photo PATH] [--create-ingredients]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unicodedata
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Mapping
+
+FILE_VERSION = 1
+MAX_TRIES = 3
+CATEGORIES = ["protein", "carb", "vegetable", "fruit", "spice", "oilSauce", "dairy", "other"]
+TYPES = ["soup", "main", "starter", "salad", "dessert", "breakfast", "other"]
+SOURCE_KINDS = ["book", "url"]
+NUTRITION_KEYS = ["kcal", "protein", "carbs", "fat"]
+DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
+
+
+class WtcError(Exception):
+    """A failure that ends the run with exit code 1; `problems` are printed one per line."""
+
+    def __init__(self, *problems: str) -> None:
+        super().__init__("; ".join(problems))
+        self.problems = list(problems)
+
+
+def _before_replace() -> None:
+    """Hook between writing the temp file and checking the mtime (tests patch it)."""
+
+
+# --- helpers ---------------------------------------------------------------------------------
+
+
+def tr_fold(text: str) -> str:
+    """Turkish case folding: I becomes dotless ı and İ becomes i, before lowercasing."""
+    text = unicodedata.normalize("NFC", text).strip()
+    return text.replace("I", "ı").replace("İ", "i").lower()
+
+
+def now_iso() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def resolve_folder(folder_arg: str | None, environ: Mapping[str, str]) -> Path:
+    if folder_arg:
+        return Path(folder_arg)
+    if environ.get("WTC_FOLDER"):
+        return Path(environ["WTC_FOLDER"])
+    return Path.home() / "Library/Mobile Documents/com~apple~CloudDocs/What to Cook"
+
+
+def _dump(data: Any) -> bytes:
+    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _atomic_write(dest: Path, data: bytes) -> None:
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.replace(tmp, dest)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _plain_name(name: str) -> bool:
+    return bool(name) and not name.startswith(".") and "/" not in name and "\\" not in name and "\0" not in name
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+# --- ingredients.json ------------------------------------------------------------------------
+
+
+def _read_ingredients(folder: Path) -> tuple[dict[str, Any], int | None]:
+    path = folder / "ingredients.json"
+    if not path.exists():
+        return {"version": FILE_VERSION, "ingredients": []}, None
+    mtime = path.stat().st_mtime_ns
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise WtcError(f"ingredients.json is not readable: {error}") from error
+    if not isinstance(data, dict) or data.get("version") != FILE_VERSION:
+        raise WtcError(f"ingredients.json has version {data.get('version') if isinstance(data, dict) else None!r}, "
+                       f"not {FILE_VERSION}: refusing to write it")
+    if not isinstance(data.get("ingredients", []), list):
+        raise WtcError("ingredients.json: 'ingredients' is not a list")
+    data.setdefault("ingredients", [])
+    return data, mtime
+
+
+def _live(data: dict[str, Any]) -> list[dict[str, Any]]:
+    return [e for e in data["ingredients"] if isinstance(e, dict) and not e.get("deleted")]
+
+
+def _find_by_name(entries: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
+    folded = tr_fold(name)
+    matches = [e for e in entries if tr_fold(str(e.get("name", ""))) == folded]
+    if len(matches) > 1:
+        raise WtcError(f"ingredient name {name!r} matches {len(matches)} ingredients; use ingredientId")
+    return matches[0] if matches else None
+
+
+def add_ingredients(folder: Path, wanted: dict[str, str]) -> dict[str, str]:
+    """Adds the missing names. `wanted` maps a folded name to "<category>\\t<name>".
+
+    Returns folded name -> id for every name,
+    existing or new. Existing entries are never changed; the file is replaced only if its mtime is
+    unchanged since the read, at most MAX_TRIES times.
+    """
+    path = folder / "ingredients.json"
+    for _ in range(MAX_TRIES):
+        data, mtime = _read_ingredients(folder)
+        live = _live(data)
+        ids: dict[str, str] = {}
+        added = False
+        for folded, spec in wanted.items():
+            category, name = spec.split("\t", 1)
+            existing = _find_by_name(live, name)
+            if existing:
+                ids[folded] = existing["id"]
+                continue
+            entry = {"id": str(uuid.uuid4()), "name": name, "category": category, "changed": now_iso()}
+            data["ingredients"].append(entry)
+            ids[folded] = entry["id"]
+            added = True
+        if not added:
+            return ids
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".ingredients.json.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(_dump(data))
+            _before_replace()
+            current = path.stat().st_mtime_ns if path.exists() else None
+            if current == mtime:
+                os.replace(tmp, path)
+                return ids
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+    raise WtcError(f"ingredients.json kept changing during {MAX_TRIES} tries; nothing was written")
+
+
+# --- validation ------------------------------------------------------------------------------
+
+
+def validate_recipe(recipe: Any) -> list[str]:
+    if not isinstance(recipe, dict):
+        return ["recipe: must be a JSON object"]
+    problems: list[str] = []
+    name = recipe.get("name")
+    if not isinstance(name, str) or not name.strip():
+        problems.append("name: required, a non-empty string")
+    if recipe.get("type") not in TYPES:
+        problems.append(f"type: {recipe.get('type')!r} is not one of {', '.join(TYPES)}")
+    for key in ("servings", "minutes"):
+        if key in recipe and (not isinstance(recipe[key], int) or isinstance(recipe[key], bool) or recipe[key] < 0):
+            problems.append(f"{key}: must be a whole number >= 0")
+    lines = recipe.get("lines")
+    if not isinstance(lines, list) or not lines:
+        problems.append("lines: required, a non-empty list")
+    else:
+        for i, line in enumerate(lines):
+            if not isinstance(line, dict):
+                problems.append(f"lines[{i}]: must be an object")
+                continue
+            if not isinstance(line.get("text"), str) or not line["text"].strip():
+                problems.append(f"lines[{i}].text: required, a non-empty string")
+            if "ingredientId" in line and not isinstance(line["ingredientId"], str):
+                problems.append(f"lines[{i}].ingredientId: must be a string")
+            if "ingredient" in line and (not isinstance(line["ingredient"], str) or not line["ingredient"].strip()):
+                problems.append(f"lines[{i}].ingredient: must be a non-empty string")
+            if "ingredient" in line and "ingredientId" in line:
+                problems.append(f"lines[{i}]: give ingredientId or ingredient, not both")
+            if "category" in line and line["category"] not in CATEGORIES:
+                problems.append(f"lines[{i}].category: {line['category']!r} is not one of {', '.join(CATEGORIES)}")
+    steps = recipe.get("steps")
+    if not isinstance(steps, list) or not all(isinstance(s, str) for s in steps):
+        problems.append("steps: required, a list of strings")
+    nutrition = recipe.get("nutrition")
+    if nutrition is not None:
+        if not isinstance(nutrition, dict):
+            problems.append("nutrition: must be an object")
+        else:
+            for key in NUTRITION_KEYS:
+                if key in nutrition and (not _is_number(nutrition[key]) or nutrition[key] < 0):
+                    problems.append(f"nutrition.{key}: must be a number >= 0")
+    source = recipe.get("source")
+    if source is not None:
+        if not isinstance(source, dict):
+            problems.append("source: must be an object")
+        else:
+            if source.get("kind") not in SOURCE_KINDS:
+                problems.append(f"source.kind: {source.get('kind')!r} is not one of {', '.join(SOURCE_KINDS)}")
+            if not isinstance(source.get("text"), str) or not source["text"].strip():
+                problems.append("source.text: required, a non-empty string")
+    if "note" in recipe and not isinstance(recipe["note"], str):
+        problems.append("note: must be a string")
+    if "id" in recipe and (not isinstance(recipe["id"], str) or not _plain_name(recipe["id"])):
+        problems.append("id: must be a plain name (no slash, not hidden)")
+    return problems
+
+
+def _load_recipe(path: str) -> Any:
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise WtcError(f"{path}: not readable JSON: {error}") from error
+
+
+# --- photo -----------------------------------------------------------------------------------
+
+
+def _scale_photo(source: Path, work_dir: Path) -> Path:
+    if not source.is_file():
+        raise WtcError(f"photo: {source} is not a file")
+    out = work_dir / "photo.jpg"
+    result = subprocess.run(
+        ["sips", "-Z", "1600", "-s", "format", "jpeg", "-s", "formatOptions", "80", str(source), "--out", str(out)],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0 or not out.exists():
+        raise WtcError(f"photo: sips failed: {(result.stderr or result.stdout).strip()}")
+    return out
+
+
+# --- commands --------------------------------------------------------------------------------
+
+
+def cmd_ingredients(folder: Path) -> int:
+    data, _ = _read_ingredients(folder)
+    order = {c: i for i, c in enumerate(CATEGORIES)}
+    rows = sorted(_live(data), key=lambda e: (order.get(e.get("category"), len(order)), tr_fold(str(e.get("name")))))
+    for e in rows:
+        print(f"{e['id']}\t{e.get('category')}\t{e.get('name')}")
+    return 0
+
+
+def cmd_validate(path: str) -> int:
+    problems = validate_recipe(_load_recipe(path))
+    for line in problems:
+        print(line)
+    return 1 if problems else 0
+
+
+def cmd_add_recipe(folder: Path, path: str, photo: str | None, create: bool) -> int:
+    if not folder.is_dir():
+        raise WtcError(f"folder {folder} does not exist")
+    recipe = _load_recipe(path)
+    problems = validate_recipe(recipe)
+    if problems:
+        raise WtcError(*problems)
+
+    recipes_dir = folder / "recipes"
+    recipe_id = recipe.get("id") or str(uuid.uuid4())
+    target = recipes_dir / f"{recipe_id}.json"
+    if target.exists():
+        raise WtcError(f"recipes/{recipe_id}.json already exists; add-recipe never overwrites")
+
+    data, _ = _read_ingredients(folder)
+    live = _live(data)
+    live_ids = {e["id"] for e in live}
+    problems = []
+    to_create: dict[str, str] = {}
+    for i, line in enumerate(recipe["lines"]):
+        if "ingredientId" in line and line["ingredientId"] not in live_ids:
+            problems.append(f"lines[{i}].ingredientId: {line['ingredientId']!r} is not a live ingredient")
+        if "ingredient" in line:
+            name = line["ingredient"].strip()
+            if _find_by_name(live, name) is not None:
+                continue
+            if not create:
+                problems.append(f"lines[{i}].ingredient: {name!r} matches no ingredient (use --create-ingredients)")
+            elif "category" not in line:
+                problems.append(f"lines[{i}].category: required to create {name!r}")
+            else:
+                folded = tr_fold(name)
+                if folded in to_create and to_create[folded].split("\t", 1)[0] != line["category"]:
+                    problems.append(f"lines[{i}]: {name!r} is given two different categories")
+                to_create.setdefault(folded, f"{line['category']}\t{name}")
+    if problems:
+        raise WtcError(*problems)
+
+    with tempfile.TemporaryDirectory() as work:
+        scaled = _scale_photo(Path(photo), Path(work)) if photo else None
+        ids = add_ingredients(folder, {f: s for f, s in to_create.items()}) if to_create else {}
+
+        lines = []
+        for line in recipe["lines"]:
+            out = {k: v for k, v in line.items() if k not in ("ingredient", "category")}
+            if "ingredient" in line:
+                name = line["ingredient"].strip()
+                existing = _find_by_name(live, name)
+                out["ingredientId"] = existing["id"] if existing else ids[tr_fold(name)]
+            lines.append(out)
+
+        stamp = now_iso()
+        result: dict[str, Any] = {"version": FILE_VERSION, "id": recipe_id}
+        result.update({k: v for k, v in recipe.items() if k not in ("id", "version", "lines", "created", "updated")})
+        result["lines"] = lines
+        result["created"] = stamp
+        result["updated"] = stamp
+
+        image_dest = None
+        if scaled:
+            (folder / "images").mkdir(exist_ok=True)
+            image_dest = folder / "images" / f"{recipe_id}.jpg"
+            result["image"] = image_dest.name
+        recipes_dir.mkdir(exist_ok=True)
+
+        # The recipe goes last and is linked into place: it fails instead of overwriting.
+        tmp_recipe = Path(work) / "recipe.json"
+        tmp_recipe.write_bytes(_dump(result))
+        staged = recipes_dir / f".{recipe_id}.json.{uuid.uuid4().hex}.tmp"
+        staged.write_bytes(tmp_recipe.read_bytes())
+        try:
+            if image_dest and scaled:
+                staged_img = folder / "images" / f".{recipe_id}.jpg.{uuid.uuid4().hex}.tmp"
+                staged_img.write_bytes(scaled.read_bytes())
+                os.replace(staged_img, image_dest)
+            try:
+                os.link(staged, target)
+            except FileExistsError as error:
+                raise WtcError(f"recipes/{recipe_id}.json already exists; add-recipe never overwrites") from error
+        finally:
+            staged.unlink(missing_ok=True)
+    print(recipe_id)
+    return 0
+
+
+# --- entry point -----------------------------------------------------------------------------
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="wtc.py", description="Recipe tool for the What to Cook folder.")
+    parser.add_argument("--folder", help="data folder (else $WTC_FOLDER, else iCloud Drive/What to Cook)")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("ingredients", help="list live ingredients: id, category, name")
+    p_validate = sub.add_parser("validate", help="check a recipe JSON file")
+    p_validate.add_argument("recipe")
+    p_add = sub.add_parser("add-recipe", help="add a recipe file to the folder")
+    p_add.add_argument("recipe")
+    p_add.add_argument("--photo")
+    p_add.add_argument("--create-ingredients", action="store_true")
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "validate":
+            return cmd_validate(args.recipe)
+        folder = resolve_folder(args.folder, os.environ)
+        if args.command == "ingredients":
+            return cmd_ingredients(folder)
+        return cmd_add_recipe(folder, args.recipe, args.photo, args.create_ingredients)
+    except WtcError as error:
+        for problem in error.problems:
+            print(problem)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
