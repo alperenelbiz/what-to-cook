@@ -1,0 +1,19 @@
+{
+  "version" : 1,
+  "id" : "7a6f0c2e-5d1b-4e8a-b3c4-2a1b0c9d8e01",
+  "name" : "Mercimek çorbası",
+  "type" : "soup",
+  "servings" : 4,
+  "minutes" : 35,
+  "lines" : [
+    { "text" : "1 su bardağı kırmızı mercimek", "ingredientId" : "0d4c5e1a-7b2f-4c3e-9a10-1f2e3d4c5b01" },
+    { "text" : "2 yemek kaşığı ince bulgur", "ingredientId" : "0d4c5e1a-7b2f-4c3e-9a10-1f2e3d4c5b02" }
+  ],
+  "steps" : [
+    "Mercimeği ve bulguru yıka.",
+    "Altı su bardağı suyla yumuşayana kadar pişir.",
+    "Blenderdan geçir, tuzunu ayarla."
+  ],
+  "created" : "2026-11-30T10:00:00Z",
+  "updated" : "2026-11-30T10:00:00Z"
+}

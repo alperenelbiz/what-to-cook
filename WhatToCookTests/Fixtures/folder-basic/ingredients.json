@@ -1,0 +1,29 @@
+{
+  "version" : 1,
+  "ingredients" : [
+    {
+      "id" : "0d4c5e1a-7b2f-4c3e-9a10-1f2e3d4c5b01",
+      "name" : "Kırmızı mercimek",
+      "category" : "protein",
+      "changed" : "2026-11-30T10:00:00Z"
+    },
+    {
+      "id" : "0d4c5e1a-7b2f-4c3e-9a10-1f2e3d4c5b02",
+      "name" : "İnce bulgur",
+      "category" : "carb",
+      "changed" : "2026-11-30T10:00:00Z"
+    },
+    {
+      "id" : "0d4c5e1a-7b2f-4c3e-9a10-1f2e3d4c5b03",
+      "name" : "Maydanoz",
+      "category" : "vegetable",
+      "changed" : "2026-11-30T10:00:00Z"
+    },
+    {
+      "id" : "0d4c5e1a-7b2f-4c3e-9a10-1f2e3d4c5b04",
+      "name" : "Taze soğan",
+      "category" : "vegetable",
+      "changed" : "2026-11-30T10:00:00Z"
+    }
+  ]
+}

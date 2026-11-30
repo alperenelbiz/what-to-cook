@@ -47,7 +47,9 @@ targets:
     type: bundle.unit-test
     supportedDestinations: [iOS, macOS]
     sources:
-      - WhatToCookTests
+      # The fixtures go in once, as one folder (below), not file by file.
+      - path: WhatToCookTests
+        excludes: [Fixtures]
       - path: WhatToCookTests/Fixtures
         type: folder
         buildPhase: resources
