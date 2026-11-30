@@ -1,0 +1,177 @@
+import SwiftUI
+
+enum PantryFilter: String, CaseIterable, Identifiable {
+    case all, have, missing
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .all: "Hepsi"
+        case .have: "Evde var"
+        case .missing: "Eksik"
+        }
+    }
+}
+
+/// The pantry (mockup Mac window 7, without the shopping panel): categories in a grid, a checkbox per ingredient.
+struct PantryView: View {
+    let model: AppModel
+    let search: String
+    let filter: PantryFilter
+    @Binding var showsNewIngredient: Bool
+
+    @State private var renaming: Ingredient?
+
+    private var live: [Ingredient] { model.ingredients.values.filter { !$0.deleted } }
+
+    private func isPresent(_ ingredient: Ingredient) -> Bool { model.pantry[ingredient.id]?.present == true }
+
+    private var groups: [(category: IngredientCategory, items: [Ingredient])] {
+        let query = TurkishText.fold(search)
+        return IngredientCategory.allCases.compactMap { category in
+            let all = live.filter { $0.category == category }
+            let shown = all.filter { ingredient in
+                switch filter {
+                case .all: true
+                case .have: isPresent(ingredient)
+                case .missing: !isPresent(ingredient)
+                }
+            }.filter { query.isEmpty || TurkishText.fold($0.name).contains(query) }
+            guard !shown.isEmpty else { return nil }
+            return (category, shown.sorted { TurkishText.compare($0.name, $1.name) == .orderedAscending })
+        }
+    }
+
+    var body: some View {
+        let groups = groups
+        Group {
+            if live.isEmpty {
+                ContentUnavailableView {
+                    Label("Kilerde malzeme yok", systemImage: "basket")
+                } actions: {
+                    Button("Yeni malzeme") { showsNewIngredient = true }
+                        .buttonStyle(.glassProminent).tint(Palette.pulbiberFill)
+                }
+            } else if groups.isEmpty {
+                if search.isEmpty {
+                    ContentUnavailableView("Bu filtrede malzeme yok", systemImage: "basket")
+                } else {
+                    ContentUnavailableView.search(text: search)
+                }
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 360), spacing: 20, alignment: .top)],
+                              alignment: .leading, spacing: 24) {
+                        ForEach(groups, id: \.category) { group in
+                            categoryCard(group.category, items: group.items)
+                        }
+                    }
+                    .padding(24)
+                }
+            }
+        }
+        .sheet(item: $renaming) { ingredient in
+            IngredientEditor(title: "Malzemeyi düzenle", name: ingredient.name, category: ingredient.category) { name, category in
+                await update(ingredient, name: name, category: category)
+            }
+        }
+    }
+
+    private func categoryCard(_ category: IngredientCategory, items: [Ingredient]) -> some View {
+        let all = live.filter { $0.category == category }
+        let have = all.filter(isPresent).count
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(category.title).font(.headline)
+                Spacer()
+                Text("\(have) / \(all.count)").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .padding(.horizontal, 4)
+            .accessibilityElement(children: .combine)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, ingredient in
+                    if index > 0 { Divider().padding(.leading, 38) }
+                    row(ingredient)
+                }
+            }
+            .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+    }
+
+    private func row(_ ingredient: Ingredient) -> some View {
+        let present = isPresent(ingredient)
+        let used = present ? [] : Readiness.usage(of: ingredient.id, in: Array(model.recipes.values))
+        return VStack(alignment: .leading, spacing: 1) {
+            Toggle(isOn: Binding(get: { present },
+                                 set: { value in Task { await model.setPresent(ingredient.id, value) } })) {
+                Text(ingredient.name)
+                    .foregroundStyle(present ? .primary : .secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .pantryToggleStyle()
+            .tint(Palette.zeytin)
+            .accessibilityIdentifier("pantry-\(ingredient.name)")
+            if let line = Self.usageLine(used) {
+                Text(line).font(.footnote).foregroundStyle(.secondary).padding(.leading, 22)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .contextMenu {
+            Button("Yeniden adlandır…") { renaming = ingredient }
+            Menu("Kategoriyi değiştir") {
+                ForEach(IngredientCategory.allCases, id: \.self) { category in
+                    Button(category.title) {
+                        var changed = ingredient
+                        changed.category = category
+                        Task { await model.updateIngredient(changed) }
+                    }
+                    .disabled(category == ingredient.category)
+                }
+            }
+            Divider()
+            Button("Sil", role: .destructive) { Task { await delete(ingredient) } }
+        }
+    }
+
+    /// "<recipe>'nde kullanılıyor" for one recipe, "<n> tarifte kullanılıyor" for more.
+    static func usageLine(_ recipes: [Recipe]) -> String? {
+        switch recipes.count {
+        case 0: nil
+        case 1: "\(recipes[0].name)'nde kullanılıyor"
+        default: "\(recipes.count) tarifte kullanılıyor"
+        }
+    }
+
+    private func delete(_ ingredient: Ingredient) async {
+        let used = await model.deleteIngredient(ingredient.id)
+        if !used.isEmpty {
+            let names = used.map(\.name).sorted { TurkishText.compare($0, $1) == .orderedAscending }
+            model.message = "Bu malzeme şu tariflerde kullanılıyor: " + names.joined(separator: ", ")
+        }
+    }
+
+    private func update(_ ingredient: Ingredient, name: String, category: IngredientCategory) async -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folded = TurkishText.fold(trimmed)
+        if live.contains(where: { $0.id != ingredient.id && TurkishText.fold($0.name) == folded }) {
+            return "\(trimmed) zaten var"
+        }
+        var changed = ingredient
+        changed.name = trimmed
+        changed.category = category
+        await model.updateIngredient(changed)
+        return nil
+    }
+}
+
+private extension View {
+    /// A checkbox on the Mac; the iPhone layout (phase 3) uses the system switch.
+    @ViewBuilder func pantryToggleStyle() -> some View {
+        #if os(macOS)
+        toggleStyle(.checkbox)
+        #else
+        self
+        #endif
+    }
+}

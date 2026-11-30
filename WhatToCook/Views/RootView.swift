@@ -19,7 +19,9 @@ struct RootView: View {
     @State private var selection: SidebarItem? = .recipes
     @State private var recipeID: String?
     @State private var search = ""
-    @State private var showsForm = false
+    @State private var form: RecipeFormTarget?
+    @State private var showsNewIngredient = false
+    @State private var pantryFilter = PantryFilter.all
     @State private var confirmsDelete = false
 
     private var showsRecipes: Bool {
@@ -37,45 +39,68 @@ struct RootView: View {
         recipeID.flatMap { session.model?.recipes[$0] }
     }
 
-    var body: some View {
-        @Bindable var session = session
-        NavigationSplitView {
-            Sidebar(model: session.model, selection: $selection)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 236, max: 300)
-        } content: {
-            if showsRecipes {
+    /// Recipes use three columns (list, page); the pantry is one wide grid next to the sidebar.
+    @ViewBuilder private var layout: some View {
+        if selection == .pantry {
+            NavigationSplitView {
+                Sidebar(model: session.model, selection: $selection)
+                    .navigationSplitViewColumnWidth(min: 200, ideal: 236, max: 300)
+            } detail: {
+                if let model = session.model {
+                    PantryView(model: model, search: search, filter: pantryFilter, showsNewIngredient: $showsNewIngredient)
+                        .navigationTitle("Kiler")
+                }
+            }
+        } else {
+            NavigationSplitView {
+                Sidebar(model: session.model, selection: $selection)
+                    .navigationSplitViewColumnWidth(min: 200, ideal: 236, max: 300)
+            } content: {
                 RecipeList(model: session.model, type: typeFilter, search: search, selection: $recipeID) {
-                    showsForm = true
+                    form = RecipeFormTarget(recipe: nil)
                 }
                 .navigationTitle(selection?.title ?? "")
                 .navigationSplitViewColumnWidth(min: 300, ideal: 380, max: 480)
-            } else {
-                Text(selection?.title ?? "")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .navigationSplitViewColumnWidth(min: 300, ideal: 380, max: 480)
-            }
-        } detail: {
-            if showsRecipes, let recipe = selectedRecipe, let model = session.model {
-                RecipeDetail(recipe: recipe, model: model)
-            } else {
-                Text("Bir tarif seç")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } detail: {
+                if let recipe = selectedRecipe, let model = session.model {
+                    RecipeDetail(recipe: recipe, model: model)
+                } else {
+                    Text("Bir tarif seç")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
-        .searchable(text: $search, prompt: "Tarif veya malzeme ara")
+    }
+
+    var body: some View {
+        @Bindable var session = session
+        layout
+        .searchable(text: $search, prompt: selection == .pantry ? "Malzeme ara" : "Tarif veya malzeme ara")
         .toolbar {
             if showsRecipes {
                 ToolbarItemGroup {
-                    Button("Düzenle", systemImage: "pencil") { showsForm = true }
+                    Button("Düzenle", systemImage: "pencil") { form = RecipeFormTarget(recipe: selectedRecipe) }
                         .disabled(selectedRecipe == nil)
                     Button("Sil", systemImage: "trash") { confirmsDelete = true }
                         .disabled(selectedRecipe == nil)
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("Yeni tarif", systemImage: "plus") { showsForm = true }
+                    Button("Yeni tarif", systemImage: "plus") { form = RecipeFormTarget(recipe: nil) }
                         .labelStyle(.titleAndIcon)
+                        .buttonStyle(.glassProminent)
+                        .tint(Palette.pulbiberFill)
+                }
+            } else if selection == .pantry {
+                ToolbarItem {
+                    Picker("Filtre", selection: $pantryFilter) {
+                        ForEach(PantryFilter.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("pantry-filter")
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Yeni malzeme", systemImage: "plus") { showsNewIngredient = true }
                         .buttonStyle(.glassProminent)
                         .tint(Palette.pulbiberFill)
                 }
@@ -89,18 +114,30 @@ struct RootView: View {
             }
             Button("Vazgeç", role: .cancel) {}
         }
-        .sheet(isPresented: $showsForm) {
-            // The recipe form is Task 10.
-            VStack(spacing: 16) {
-                Text("Tarif formu").font(.headline)
-                Text("Tarif formu yakında.").foregroundStyle(.secondary)
-                Button("Kapat") { showsForm = false }
+        .sheet(item: $form) { target in
+            if let model = session.model {
+                RecipeForm(model: model, recipe: target.recipe) { recipeID = $0 }
             }
-            .padding(32)
-            .frame(minWidth: 320)
+        }
+        .sheet(isPresented: $showsNewIngredient) {
+            if let model = session.model {
+                IngredientEditor(title: "Yeni malzeme") { name, category in
+                    guard await model.addIngredient(name: name, category: category) != nil else {
+                        let reason = model.message ?? "Malzeme eklenemedi"
+                        model.message = nil
+                        return reason
+                    }
+                    return nil
+                }
+            }
         }
         .onChange(of: selection) { recipeID = nil }
         #if DEBUG
+        .task {
+            let options = LaunchOptions(arguments: CommandLine.arguments)
+            if options.showPantry { selection = .pantry }
+            if options.openForm { form = RecipeFormTarget(recipe: nil) }
+        }
         .task(id: session.model?.recipes.count) {
             // `-selectRecipe <name>`: opens that recipe's page (screenshots).
             if recipeID == nil, let name = LaunchOptions(arguments: CommandLine.arguments).selectRecipe,

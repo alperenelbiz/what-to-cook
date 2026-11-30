@@ -9,6 +9,10 @@ nonisolated struct LaunchOptions: Sendable {
     var askFolder = false
     /// `-selectRecipe <name>` (DEBUG): opens that recipe's page at launch, for screenshots.
     var selectRecipe: String?
+    /// `-showPantry YES` (DEBUG): starts on Kiler, for screenshots.
+    var showPantry = false
+    /// `-openForm YES` (DEBUG): opens the new-recipe form at launch, for screenshots.
+    var openForm = false
 
     init(arguments: [String]) {
         func value(_ flag: String) -> String? {
@@ -18,5 +22,7 @@ nonisolated struct LaunchOptions: Sendable {
         storeRoot = value("-store").map { URL(fileURLWithPath: $0) }
         askFolder = value("-askFolder") == "YES"
         selectRecipe = value("-selectRecipe")
+        showPantry = value("-showPantry") == "YES"
+        openForm = value("-openForm") == "YES"
     }
 }
