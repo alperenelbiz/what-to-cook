@@ -11,6 +11,10 @@ nonisolated struct LaunchOptions: Sendable {
     var selectRecipe: String?
     /// `-showPantry YES` (DEBUG): starts on Kiler, for screenshots.
     var showPantry = false
+    /// `-showShopping YES` (DEBUG): starts on Alışveriş, for screenshots.
+    var showShopping = false
+    /// `-shoppingInspector YES` (DEBUG): starts on Kiler with the shopping inspector open, for screenshots.
+    var shoppingInspector = false
     /// `-openForm YES` (DEBUG): opens the new-recipe form at launch, for screenshots.
     var openForm = false
     /// `-formDemo YES` (DEBUG, with `-openForm`): the form opens with sample lines and steps.
@@ -29,6 +33,8 @@ nonisolated struct LaunchOptions: Sendable {
         askFolder = value("-askFolder") == "YES"
         selectRecipe = value("-selectRecipe")
         showPantry = value("-showPantry") == "YES"
+        showShopping = value("-showShopping") == "YES"
+        shoppingInspector = value("-shoppingInspector") == "YES"
         openForm = value("-openForm") == "YES"
         formDemo = value("-formDemo") == "YES"
         appearance = value("-appearance")

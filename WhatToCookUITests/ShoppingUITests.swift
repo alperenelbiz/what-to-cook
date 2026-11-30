@@ -1,0 +1,73 @@
+import XCTest
+
+final class ShoppingUITests: XCTestCase {
+    private let maydanozId = "0d4c5e1a-7b2f-4c3e-9a10-1f2e3d4c5b03"
+    private let recipeId = "7a6f0c2e-5d1b-4e8a-b3c4-2a1b0c9d8e02"
+
+    /// Maydanoz (linked to a recipe) and a free "Deterjan".
+    private func launch() throws -> (app: XCUIApplication, folder: URL) {
+        try FixtureLaunch.start(self) { folder in
+            let json = """
+            {"version": 1, "items": [
+              {"id": "\(maydanozId)", "ingredientId": "\(maydanozId)", "text": "Maydanoz",
+               "recipeIds": ["\(recipeId)"], "changed": "2026-11-20T10:00:00Z"},
+              {"id": "free-1", "text": "Deterjan", "recipeIds": [], "changed": "2026-11-20T10:00:00Z"}
+            ]}
+            """
+            try json.write(to: folder.appendingPathComponent("shopping.json"), atomically: true, encoding: .utf8)
+        }
+    }
+
+    private func openShopping(_ app: XCUIApplication) {
+        XCTAssertTrue(app.staticTexts["Mercimek köftesi"].waitForExistence(timeout: 20))
+        app.outlines.staticTexts["Alışveriş"].firstMatch.click()
+    }
+
+    func testListShowsGroupsAndBadge() throws {
+        let (app, _) = try launch()
+        openShopping(app)
+        let badge = expectation(for: NSPredicate(format: "value == '2'"),
+                                evaluatedWith: app.outlines.staticTexts["Alışveriş"].firstMatch)
+        XCTAssertEqual(XCTWaiter().wait(for: [badge], timeout: 10), .completed)
+        XCTAssertTrue(app.staticTexts["Sebze"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Kilerde olmayanlar"].exists)
+        XCTAssertTrue(app.staticTexts["Deterjan"].exists)
+        XCTAssertTrue(app.staticTexts["Maydanoz"].exists)
+        XCTAssertTrue(app.staticTexts["Mercimek köftesi"].exists)
+    }
+
+    func testCheckMovesToPantryAndUndoRestores() throws {
+        let (app, _) = try launch()
+        openShopping(app)
+        let check = app.buttons["check-Maydanoz"]
+        XCTAssertTrue(check.waitForExistence(timeout: 10))
+        check.click()
+        XCTAssertTrue(app.staticTexts["Maydanoz artık kilerde"].waitForExistence(timeout: 5))
+        app.buttons["Geri al"].click()
+        XCTAssertTrue(app.buttons["check-Maydanoz"].waitForExistence(timeout: 5))
+
+        app.buttons["check-Maydanoz"].click()
+        XCTAssertTrue(app.staticTexts["Maydanoz artık kilerde"].waitForExistence(timeout: 5))
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["Geri al"])
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 10), .completed)
+        XCTAssertFalse(app.buttons["check-Maydanoz"].exists)
+
+        app.outlines.staticTexts["Kiler"].firstMatch.click()
+        let box = app.checkBoxes["pantry-Maydanoz"]
+        XCTAssertTrue(box.waitForExistence(timeout: 10))
+        XCTAssertEqual(box.value as? Int, 1)
+    }
+
+    func testAddFreeItem() throws {
+        let (app, _) = try launch()
+        openShopping(app)
+        app.buttons["Listeye ekle"].click()
+        let field = app.textFields["shopping-add-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("Peçete")
+        app.buttons["Ekle"].click()
+        XCTAssertTrue(app.buttons["check-Peçete"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Peçete"].exists)
+    }
+}

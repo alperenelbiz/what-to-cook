@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// The sidebar's rows (spec 8, mockup Mac window 6). Shopping is phase 2.
+/// The sidebar's rows (spec 8, mockup Mac window 6).
 enum SidebarItem: Hashable {
-    case recipes, pantry
+    case recipes, pantry, shopping
     case type(RecipeType)
 
     var title: String {
         switch self {
         case .recipes: "Tarifler"
         case .pantry: "Kiler"
+        case .shopping: "Alışveriş"
         case .type(let type): type.title
         }
     }
@@ -23,11 +24,12 @@ struct RootView: View {
     @State private var showsNewIngredient = false
     @State private var pantryFilter = PantryFilter.all
     @State private var confirmsDelete = false
+    @State private var showsShoppingInspector = false
 
     private var showsRecipes: Bool {
         switch selection {
         case .recipes, .type: true
-        case .pantry, nil: false
+        case .pantry, .shopping, nil: false
         }
     }
 
@@ -41,14 +43,23 @@ struct RootView: View {
 
     /// Recipes use three columns (list, page); the pantry is one wide grid next to the sidebar.
     @ViewBuilder private var layout: some View {
-        if selection == .pantry {
+        if selection == .pantry || selection == .shopping {
             NavigationSplitView {
                 Sidebar(model: session.model, selection: $selection)
                     .navigationSplitViewColumnWidth(min: 200, ideal: 236, max: 300)
             } detail: {
                 if let model = session.model {
-                    PantryView(model: model, search: search, filter: pantryFilter, showsNewIngredient: $showsNewIngredient)
-                        .navigationTitle("Kiler")
+                    if selection == .shopping {
+                        ShoppingPage(model: model, search: search)
+                            .navigationTitle("Alışveriş")
+                    } else {
+                        PantryView(model: model, search: search, filter: pantryFilter, showsNewIngredient: $showsNewIngredient)
+                            .navigationTitle("Kiler")
+                            .inspector(isPresented: $showsShoppingInspector) {
+                                ShoppingList(model: model, compact: true)
+                                    .inspectorColumnWidth(min: 300, ideal: 340, max: 380)
+                            }
+                    }
                 }
             }
         } else {
@@ -73,10 +84,18 @@ struct RootView: View {
         }
     }
 
+    private var searchPrompt: String {
+        switch selection {
+        case .pantry: "Malzeme ara"
+        case .shopping: "Listede ara"
+        default: "Tarif veya malzeme ara"
+        }
+    }
+
     var body: some View {
         @Bindable var session = session
         layout
-        .searchable(text: $search, prompt: selection == .pantry ? "Malzeme ara" : "Tarif veya malzeme ara")
+        .searchable(text: $search, prompt: searchPrompt)
         .toolbar {
             if showsRecipes {
                 ToolbarItemGroup {
@@ -98,6 +117,10 @@ struct RootView: View {
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("pantry-filter")
+                }
+                ToolbarItem {
+                    Toggle("Alışveriş listesi", systemImage: "cart", isOn: $showsShoppingInspector)
+                        .accessibilityIdentifier("shopping-inspector-toggle")
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button("Yeni malzeme", systemImage: "plus") { showsNewIngredient = true }
@@ -136,6 +159,8 @@ struct RootView: View {
         .task {
             let options = LaunchOptions(arguments: CommandLine.arguments)
             if options.showPantry { selection = .pantry }
+            if options.showShopping { selection = .shopping }
+            if options.shoppingInspector { selection = .pantry; showsShoppingInspector = true }
             if options.openForm && !options.formDemo { form = RecipeFormTarget(recipe: nil) }
         }
         .task(id: session.model?.ingredients.count) {
@@ -178,6 +203,9 @@ private struct Sidebar: View {
             Label("Kiler", systemImage: "basket")
                 .badge(Text("\(present) / \(live.count)"))
                 .tag(SidebarItem.pantry)
+            Label("Alışveriş", systemImage: "cart")
+                .badge(ShoppingRules.liveCount(model?.shopping ?? [:]))
+                .tag(SidebarItem.shopping)
             Section("Tür") {
                 ForEach(RecipeType.allCases, id: \.self) { type in
                     Label(type.title, systemImage: type.symbol)
