@@ -95,6 +95,7 @@ def _atomic_write(dest: Path, data: bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
+        os.chmod(tmp, 0o644)  # mkstemp makes 0600; the folder's other files are 0644
         os.replace(tmp, dest)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -293,8 +294,12 @@ def _scale_photo(source: Path, work_dir: Path) -> Path:
     if not source.is_file():
         raise WtcError(f"photo: {source} is not a file")
     out = work_dir / "photo.jpg"
+    # Scale down to 1600 px on the long edge, never up: enlarging adds no detail, only bytes.
+    size = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(source)], capture_output=True, text=True)
+    edges = [int(v) for v in re.findall(r"pixel(?:Width|Height): (\d+)", size.stdout)]
+    resize = ["-Z", "1600"] if not edges or max(edges) > 1600 else []
     result = subprocess.run(
-        ["sips", "-Z", "1600", "-s", "format", "jpeg", "-s", "formatOptions", "80", str(source), "--out", str(out)],
+        ["sips", *resize, "-s", "format", "jpeg", "-s", "formatOptions", "80", str(source), "--out", str(out)],
         capture_output=True, text=True,
     )
     if result.returncode != 0 or not out.exists():

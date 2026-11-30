@@ -406,3 +406,18 @@ def test_set_photo_refuses_newer_recipe_file(folder, tmp_path, capsys):
 def test_set_photo_refuses_path_like_id(folder, tmp_path, capsys):
     assert run(folder, "set-photo", "../x", str(_bmp(tmp_path / "new.bmp"))) == 1
     assert _leftovers(folder) == []
+
+
+def test_photo_smaller_than_the_limit_is_not_enlarged(folder, tmp_path):
+    import subprocess
+    _give_photo(folder, KOFTE)
+    assert run(folder, "set-photo", KOFTE, str(_bmp(tmp_path / "small.bmp", width=40, height=30))) == 0
+    out = subprocess.run(["sips", "-g", "pixelWidth", str(folder / "images" / f"{KOFTE}.jpg")],
+                         capture_output=True, text=True).stdout
+    assert "pixelWidth: 40" in out
+
+
+def test_replaced_photo_is_readable_by_others(folder, tmp_path):
+    _give_photo(folder, KOFTE)
+    assert run(folder, "set-photo", KOFTE, str(_bmp(tmp_path / "new.bmp"))) == 0
+    assert (folder / "images" / f"{KOFTE}.jpg").stat().st_mode & 0o777 == 0o644
