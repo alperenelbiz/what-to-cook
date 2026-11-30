@@ -29,6 +29,13 @@ final class AppModel {
     /// Where a recipe's photo file is (it may not exist: the view shows a placeholder then).
     func imageURL(_ name: String) -> URL { store.imageURL(name) }
 
+    /// The `changed` stamp of a local edit: never earlier than the entry it was made from, so a clock that runs behind
+    /// (or a file written by a faster clock) cannot make the entry merge win over the edit.
+    private func stamp(after previous: Date?) -> Date {
+        guard let previous else { return now() }
+        return max(now(), previous.addingTimeInterval(0.001))
+    }
+
     // MARK: Serial path
 
     private func serial<T: Sendable>(_ work: @escaping @MainActor () async -> T) async -> T {
@@ -117,7 +124,7 @@ final class AppModel {
 
     func setPresent(_ ingredientId: String, _ present: Bool) async {
         guard !isBlocked(FolderLayout.pantryName) else { return }
-        pantry[ingredientId] = PantryEntry(present: present, changed: now(),
+        pantry[ingredientId] = PantryEntry(present: present, changed: stamp(after: pantry[ingredientId]?.changed),
                                            extra: pantry[ingredientId]?.extra ?? [:])
         await savePantry()
     }
@@ -159,12 +166,27 @@ final class AppModel {
         return ingredient
     }
 
-    func updateIngredient(_ ingredient: Ingredient) async {
-        guard !isBlocked(FolderLayout.ingredientsName) else { return }
+    /// False when nothing was changed (file blocked, name empty or taken, save failed); `message` says why.
+    @discardableResult
+    func updateIngredient(_ ingredient: Ingredient) async -> Bool {
+        guard !isBlocked(FolderLayout.ingredientsName) else { return false }
+        let trimmed = ingredient.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            message = "Malzeme adı boş olamaz"
+            return false
+        }
+        let folded = TurkishText.fold(trimmed)
+        if ingredients.values.contains(where: { !$0.deleted && $0.id != ingredient.id && TurkishText.fold($0.name) == folded }) {
+            message = "\(trimmed) zaten var"
+            return false
+        }
+        let before = ingredients[ingredient.id]
         var changed = ingredient
-        changed.changed = now()
+        changed.name = trimmed
+        changed.changed = stamp(after: before?.changed)
         ingredients[changed.id] = changed
-        await saveIngredients()
+        guard await saveIngredients(restore: before, id: changed.id) else { return false }
+        return true
     }
 
     /// Returns the recipes that use the ingredient and changes nothing when there are any; otherwise writes a tombstone.
@@ -173,14 +195,14 @@ final class AppModel {
         guard used.isEmpty else { return used }
         guard !isBlocked(FolderLayout.ingredientsName), var ingredient = ingredients[id] else { return [] }
         ingredient.deleted = true
-        ingredient.changed = now()
+        ingredient.changed = stamp(after: ingredient.changed)
         ingredients[id] = ingredient
         await saveIngredients()
         return []
     }
 
     @discardableResult
-    private func saveIngredients(rollback: String? = nil) async -> Bool {
+    private func saveIngredients(rollback: String? = nil, restore: Ingredient? = nil, id: String? = nil) async -> Bool {
         await serial {
             var file = self.ingredientsFileInfo
             file.ingredients = Array(self.ingredients.values)
@@ -190,6 +212,7 @@ final class AppModel {
             } catch {
                 // Never saved: the caller must not hold an id that does not exist.
                 if let rollback { self.ingredients[rollback] = nil }
+                if let restore, let id { self.ingredients[id] = restore }
                 await self.reload()
                 self.fail(error)
                 return false
@@ -200,8 +223,10 @@ final class AppModel {
     // MARK: Recipes
 
     /// `photo` is already scaled JPEG (`PhotoScaler`).
-    func save(_ recipe: Recipe, photo: Data?) async {
-        guard !isBlocked(FolderLayout.recipePath(recipe.id)) else { return }
+    /// False when the recipe was not saved (file blocked or disk failure); `message` says why.
+    @discardableResult
+    func save(_ recipe: Recipe, photo: Data?) async -> Bool {
+        guard !isBlocked(FolderLayout.recipePath(recipe.id)) else { return false }
         var recipe = recipe
         recipe.updated = now()
         // A save without a photo keeps the one memory already has (an earlier save may have just stored it).
@@ -209,7 +234,7 @@ final class AppModel {
         recipes[recipe.id] = recipe
         let toSave = recipe
         beginRecipeJob(recipe.id)
-        await serial {
+        return await serial { () -> Bool in
             var recipe = toSave
             // An earlier queued save may have stored a photo this one does not know about: keep it.
             if recipe.image == nil, let kept = self.recipes[recipe.id]?.image { recipe.image = kept }
@@ -221,11 +246,13 @@ final class AppModel {
                 }
                 try await self.store.saveRecipe(recipe)
                 self.endRecipeJob(recipe.id)
+                return true
             } catch {
                 // A failed job stops pinning memory, so the reload brings back what is really on disk.
                 self.endRecipeJob(recipe.id)
                 await self.reload()
                 self.fail(error)
+                return false
             }
         }
     }

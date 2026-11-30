@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 struct RecipeFormTarget: Identifiable {
     let id = UUID()
     let recipe: Recipe?
+    /// DEBUG screenshots: a form filled with sample lines and steps.
+    var demo = false
 }
 
 /// The recipe form, shown as a sheet (iPhone screen 5 gives its structure). Kaydet waits for a name.
@@ -13,6 +15,8 @@ struct RecipeForm: View {
     let model: AppModel
     let recipe: Recipe?
     let onSaved: (String) -> Void
+    private let recipeId: String
+    private let demo: Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
@@ -29,6 +33,8 @@ struct RecipeForm: View {
     @State private var sourceText: String
     @State private var note: String
     @State private var photo: Data?
+    @State private var photoPreview: Image?
+    @State private var error: String?
     @State private var importsPhoto = false
     @State private var saving = false
     @State private var activeLine: UUID?
@@ -40,10 +46,12 @@ struct RecipeForm: View {
         var text: String
     }
 
-    init(model: AppModel, recipe: Recipe?, onSaved: @escaping (String) -> Void) {
+    init(model: AppModel, recipe: Recipe?, demo: Bool = false, onSaved: @escaping (String) -> Void) {
         self.model = model
         self.recipe = recipe
         self.onSaved = onSaved
+        recipeId = recipe?.id ?? UUID().uuidString.lowercased()
+        self.demo = demo
         _name = State(initialValue: recipe?.name ?? "")
         _type = State(initialValue: recipe?.type ?? .main)
         _servings = State(initialValue: recipe == nil ? 4 : recipe?.servings)
@@ -57,15 +65,47 @@ struct RecipeForm: View {
         _sourceKind = State(initialValue: recipe?.source?.kind)
         _sourceText = State(initialValue: recipe?.source?.text ?? "")
         _note = State(initialValue: recipe?.note ?? "")
+        #if DEBUG
+        if demo {
+            let lentil = model.ingredients.values.first { $0.name == "Kırmızı mercimek" }
+            let typing = LineDraft(text: "yarım demet maydan")
+            _name = State(initialValue: "Mercimek çorbası")
+            _lines = State(initialValue: [LineDraft(text: "1 su bardağı kırmızı mercimek", ingredientId: lentil?.id), typing])
+            _activeLine = State(initialValue: typing.id)
+            _steps = State(initialValue: [StepDraft(text: "Mercimeği yıka ve haşla."), StepDraft(text: "Maydanozu ekle.")])
+            _minutes = State(initialValue: "30")
+        }
+        #endif
     }
 
+    // MARK: Validation
+
+    private var minutesInvalid: Bool { !minutes.isEmpty && Int(minutes.trimmingCharacters(in: .whitespaces)) == nil }
+    private func numberInvalid(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespaces).isEmpty && Self.number(text) == nil
+    }
+    private var sourceInvalid: Bool {
+        sourceKind != nil && sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    private var inputInvalid: Bool {
+        minutesInvalid || [kcal, protein, carbs, fat].contains(where: numberInvalid) || sourceInvalid
+    }
+    private var readOnlyReason: String? { model.readOnly[FolderLayout.recipePath(recipeId)] }
+
     private var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !saving
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !saving && !inputInvalid && readOnlyReason == nil
     }
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             Form {
+                if let message = error ?? readOnlyReason.map({ "Bu tarif değiştirilemez: \($0)" }) {
+                    Section {
+                        Text(message).foregroundStyle(Palette.sumak)
+                            .accessibilityIdentifier("form-error")
+                    }
+                }
                 photoSection
                 Section("Tarif") {
                     TextField("Tarif adı", text: $name)
@@ -84,12 +124,17 @@ struct RecipeForm: View {
                     .accessibilityIdentifier("recipe-servings")
                     TextField("Süre (dk)", text: $minutes)
                         .accessibilityIdentifier("recipe-minutes")
+                    fieldError(minutesInvalid, "Süre tam sayı olmalı")
                 }
                 Section("Besin değeri (porsiyon başına, isteğe bağlı)") {
                     TextField("Kalori (kcal)", text: $kcal)
+                    fieldError(numberInvalid(kcal), "Kalori sayı olmalı")
                     TextField("Protein (g)", text: $protein)
+                    fieldError(numberInvalid(protein), "Protein sayı olmalı")
                     TextField("Karbonhidrat (g)", text: $carbs)
+                    fieldError(numberInvalid(carbs), "Karbonhidrat sayı olmalı")
                     TextField("Yağ (g)", text: $fat)
+                    fieldError(numberInvalid(fat), "Yağ sayı olmalı")
                 }
                 linesSection
                 stepsSection
@@ -101,13 +146,21 @@ struct RecipeForm: View {
                     }
                     if sourceKind != nil {
                         TextField(sourceKind == .url ? "Adres" : "Kitap ve sayfa", text: $sourceText)
+                        fieldError(sourceInvalid, "Kaynak metni boş; kaldırmak için \"Yok\" seç")
                     }
                 }
                 Section("Not") {
-                    TextField("Not", text: $note, axis: .vertical).lineLimit(1...6)
+                    TextField("Not", text: $note, prompt: Text("Not"), axis: .vertical)
+                        .labelsHidden().multilineTextAlignment(.leading).lineLimit(1...6)
                 }
             }
             .formStyle(.grouped)
+            .onAppear {
+                #if DEBUG
+                if demo { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { proxy.scrollTo("lines-section", anchor: .top) } }
+                #endif
+            }
+            }
             .navigationTitle(recipe == nil ? "Yeni tarif" : "Tarifi düzenle")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -121,15 +174,20 @@ struct RecipeForm: View {
                 }
             }
         }
-        .frame(minWidth: 560, minHeight: 640)
+        // Smaller than the window's minimum (1000 x 560), so the sheet never overflows it.
+        .frame(minWidth: 560, idealWidth: 600, minHeight: 420, idealHeight: 520)
         .fileImporter(isPresented: $importsPhoto, allowedContentTypes: [.image]) { result in
             guard case .success(let url) = result else { return }
             let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do {
-                photo = try PhotoScaler.jpeg(from: Data(contentsOf: url))
-            } catch {
-                model.message = "Fotoğraf okunamadı"
+            Task {
+                let loaded = await Self.scaledPhoto(at: url)
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                if let loaded {
+                    photo = loaded.jpeg
+                    photoPreview = loaded.preview
+                } else {
+                    error = "Fotoğraf okunamadı"
+                }
             }
         }
         .onChange(of: focusedLine) { _, new in if let new { activeLine = new } }
@@ -141,8 +199,8 @@ struct RecipeForm: View {
         Section {
             Button { importsPhoto = true } label: {
                 ZStack {
-                    if let photo, let image = Self.image(photo) {
-                        image.resizable().scaledToFill()
+                    if let photoPreview {
+                        photoPreview.resizable().scaledToFill()
                     } else if let file = recipe?.image {
                         RecipePhoto(url: model.imageURL(file), maxPixels: 1200)
                     } else {
@@ -167,6 +225,7 @@ struct RecipeForm: View {
 
     private var linesSection: some View {
         Section("Malzemeler") {
+            Color.clear.frame(height: 0).id("lines-section")
             ForEach($lines) { $line in
                 let index = lines.firstIndex(where: { $0.id == line.id }) ?? 0
                 LineEditor(line: $line, index: index, model: model, isActive: activeLine == line.id,
@@ -186,20 +245,23 @@ struct RecipeForm: View {
 
     private var stepsSection: some View {
         Section("Yapılışı") {
-            ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
+            ForEach($steps) { $step in
+                let index = steps.firstIndex(where: { $0.id == step.id }) ?? 0
                 HStack(alignment: .firstTextBaseline) {
                     Text("\(index + 1)")
                         .font(.footnote.weight(.semibold)).monospacedDigit()
                         .frame(width: 24, height: 24)
                         .background(.fill.tertiary, in: Circle())
-                    TextField("Adım", text: $steps[index].text, axis: .vertical)
+                    TextField("Adım", text: $step.text, prompt: Text("Adım"), axis: .vertical)
+                        .labelsHidden()
+                        .multilineTextAlignment(.leading)
                         .accessibilityIdentifier("step-\(index)")
                         .focused($focusedStep, equals: step.id)
-                    Button("Yukarı taşı", systemImage: "chevron.up") { steps.swapAt(index, index - 1) }
+                    Button("Yukarı taşı", systemImage: "chevron.up") { move(step.id, by: -1) }
                         .disabled(index == 0)
-                    Button("Aşağı taşı", systemImage: "chevron.down") { steps.swapAt(index, index + 1) }
+                    Button("Aşağı taşı", systemImage: "chevron.down") { move(step.id, by: 1) }
                         .disabled(index == steps.count - 1)
-                    Button("Adımı sil", systemImage: "minus.circle") { steps.remove(at: index) }
+                    Button("Adımı sil", systemImage: "minus.circle") { steps.removeAll { $0.id == step.id } }
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
@@ -213,13 +275,26 @@ struct RecipeForm: View {
         }
     }
 
+    private func move(_ id: UUID, by offset: Int) {
+        guard let from = steps.firstIndex(where: { $0.id == id }),
+              steps.indices.contains(from + offset) else { return }
+        steps.swapAt(from, from + offset)
+    }
+
+    @ViewBuilder private func fieldError(_ invalid: Bool, _ text: String) -> some View {
+        if invalid {
+            Text(text).font(.footnote).foregroundStyle(Palette.sumak)
+        }
+    }
+
     // MARK: Saving
 
     private func save() {
         guard canSave else { return }
         saving = true
+        error = nil
         let now = Date()
-        var result = recipe ?? Recipe(id: UUID().uuidString.lowercased(), name: "", type: type, created: now, updated: now)
+        var result = recipe ?? Recipe(id: recipeId, name: "", type: type, created: now, updated: now)
         result.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         result.type = type
         result.servings = servings
@@ -230,9 +305,10 @@ struct RecipeForm: View {
             return text.isEmpty ? nil : IngredientLine(text: text, ingredientId: draft.ingredientId, extra: draft.extra)
         }
         result.steps = steps.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        let source = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let kind = sourceKind, !source.isEmpty {
-            result.source = RecipeSource(kind: kind, text: source, extra: recipe?.source?.extra ?? [:])
+        // "Yok" removes the source on purpose; a kind with text keeps what the file had besides kind and text.
+        if let kind = sourceKind {
+            result.source = RecipeSource(kind: kind, text: sourceText.trimmingCharacters(in: .whitespacesAndNewlines),
+                                         extra: recipe?.source?.extra ?? [:])
         } else {
             result.source = nil
         }
@@ -241,9 +317,16 @@ struct RecipeForm: View {
         let saved = result
         let photo = photo
         Task {
-            await model.save(saved, photo: photo)
-            onSaved(saved.id)
-            dismiss()
+            let ok = await model.save(saved, photo: photo)
+            saving = false
+            if ok {
+                onSaved(saved.id)
+                dismiss()
+            } else {
+                // The sheet stays open with the input; the reason shows in the sheet, not only behind it.
+                error = model.message ?? "Tarif kaydedilemedi"
+                model.message = nil
+            }
         }
     }
 
@@ -266,9 +349,17 @@ struct RecipeForm: View {
         return value == value.rounded() ? String(Int(value)) : String(value).replacingOccurrences(of: ".", with: ",")
     }
 
-    private static func image(_ data: Data) -> Image? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let cg = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        return Image(decorative: cg, scale: 1)
+    /// Reads and scales the picked photo off the main actor; the preview is decoded once, from the scaled JPEG.
+    private nonisolated static func scaledPhoto(at url: URL) async -> (jpeg: Data, preview: Image)? {
+        await Task.detached(priority: .userInitiated) { () -> (Data, Image)? in
+            guard let data = try? Data(contentsOf: url), let jpeg = try? PhotoScaler.jpeg(from: data),
+                  let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
+                  let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceCreateThumbnailWithTransform: true,
+                      kCGImageSourceThumbnailMaxPixelSize: 600,
+                  ] as CFDictionary) else { return nil }
+            return (jpeg, Image(decorative: cg, scale: 1))
+        }.value
     }
 }

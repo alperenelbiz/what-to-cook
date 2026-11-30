@@ -13,6 +13,8 @@ nonisolated struct LaunchOptions: Sendable {
     var showPantry = false
     /// `-openForm YES` (DEBUG): opens the new-recipe form at launch, for screenshots.
     var openForm = false
+    /// `-formDemo YES` (DEBUG, with `-openForm`): the form opens with sample lines and steps.
+    var formDemo = false
 
     init(arguments: [String]) {
         func value(_ flag: String) -> String? {
@@ -24,5 +26,6 @@ nonisolated struct LaunchOptions: Sendable {
         selectRecipe = value("-selectRecipe")
         showPantry = value("-showPantry") == "YES"
         openForm = value("-openForm") == "YES"
+        formDemo = value("-formDemo") == "YES"
     }
 }

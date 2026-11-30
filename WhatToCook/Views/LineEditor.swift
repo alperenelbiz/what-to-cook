@@ -40,7 +40,9 @@ struct LineEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                TextField("Malzeme, örn. 2 su bardağı un", text: $line.text)
+                TextField("Malzeme", text: $line.text, prompt: Text("Malzeme, örn. 2 su bardağı un"))
+                    .labelsHidden()
+                    .multilineTextAlignment(.leading)
                     .accessibilityIdentifier("line-\(index)")
                     .focused(focus, equals: line.id)
                 Button("Satırı sil", systemImage: "minus.circle", action: onRemove)

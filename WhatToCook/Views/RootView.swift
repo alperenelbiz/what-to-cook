@@ -116,7 +116,7 @@ struct RootView: View {
         }
         .sheet(item: $form) { target in
             if let model = session.model {
-                RecipeForm(model: model, recipe: target.recipe) { recipeID = $0 }
+                RecipeForm(model: model, recipe: target.recipe, demo: target.demo) { recipeID = $0 }
             }
         }
         .sheet(isPresented: $showsNewIngredient) {
@@ -136,7 +136,14 @@ struct RootView: View {
         .task {
             let options = LaunchOptions(arguments: CommandLine.arguments)
             if options.showPantry { selection = .pantry }
-            if options.openForm { form = RecipeFormTarget(recipe: nil) }
+            if options.openForm && !options.formDemo { form = RecipeFormTarget(recipe: nil) }
+        }
+        .task(id: session.model?.ingredients.count) {
+            // The demo form links a sample line, so it waits until the ingredients are loaded.
+            let options = LaunchOptions(arguments: CommandLine.arguments)
+            if options.openForm, options.formDemo, form == nil, session.model?.ingredients.isEmpty == false {
+                form = RecipeFormTarget(recipe: nil, demo: true)
+            }
         }
         .task(id: session.model?.recipes.count) {
             // `-selectRecipe <name>`: opens that recipe's page (screenshots).

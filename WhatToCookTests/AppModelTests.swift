@@ -270,6 +270,58 @@ struct AppModelTests {
         #expect(model.ingredients.values.map(\.name) == ["Maydanoz demeti"])
     }
 
+    @Test func editOfEntryFromFutureClockStillWins() async {
+        let future = Self.now.addingTimeInterval(3600)
+        let snapshot = StoreSnapshot(
+            ingredients: IngredientsFile(ingredients: [Ingredient(id: "a", name: "Maydanoz", category: .vegetable, changed: future)]),
+            pantry: PantryFile(items: ["a": PantryEntry(present: false, changed: future)]))
+        let (model, store) = await model(snapshot)
+        await model.setPresent("a", true)
+        let stamped = model.pantry["a"]?.changed
+        #expect((stamped ?? .distantPast) > future)
+        #expect(model.pantry["a"]?.present == true)
+        // A reload that brings the old disk version back does not undo the toggle.
+        await store.setSnapshot(snapshot)
+        await model.load()
+        #expect(model.pantry["a"]?.present == true)
+
+        var renamed = ingredient("a", "Dereotu")
+        renamed.changed = future
+        #expect(await model.updateIngredient(renamed))
+        #expect((model.ingredients["a"]?.changed ?? .distantPast) > future)
+        await store.setSnapshot(snapshot)
+        await model.load()
+        #expect(model.ingredients["a"]?.name == "Dereotu")
+    }
+
+    @Test func updateIngredientRefusesTakenName() async {
+        let snapshot = StoreSnapshot(ingredients: IngredientsFile(ingredients: [ingredient("a", "Maydanoz"), ingredient("b", "Dereotu")]))
+        let (model, store) = await model(snapshot)
+        #expect(await model.updateIngredient(ingredient("b", "maydanoz")) == false)
+        #expect(model.message != nil)
+        #expect(model.ingredients["b"]?.name == "Dereotu")
+        #expect(await store.ingredientSaves.isEmpty)
+        // Its own name is not a duplicate.
+        #expect(await model.updateIngredient(ingredient("b", "Dereotu")))
+    }
+
+    @Test func updateIngredientFailedSaveRestoresAndReportsFalse() async {
+        let (model, store) = await model(StoreSnapshot(ingredients: IngredientsFile(ingredients: [ingredient("a", "Maydanoz")])))
+        await store.setFailSaves(true)
+        #expect(await model.updateIngredient(ingredient("a", "Dereotu")) == false)
+        #expect(model.ingredients["a"]?.name == "Maydanoz")
+    }
+
+    @Test func saveReportsFailureAndBlock() async {
+        let (model, store) = await model(StoreSnapshot())
+        await store.setFailSaves(true)
+        #expect(await model.save(recipe("r"), photo: nil) == false)
+        await store.setFailSaves(false)
+        #expect(await model.save(recipe("r"), photo: nil))
+        let (blocked, _) = await self.model(StoreSnapshot(readOnly: [FolderLayout.recipePath("x"): ReadOnlyReason.newerVersion]))
+        #expect(await blocked.save(recipe("x"), photo: nil) == false)
+    }
+
     @Test func deleteRecipeRemovesIt() async {
         let (model, store) = await model(StoreSnapshot(recipes: ["r": recipe("r")]))
         await model.deleteRecipe("r")

@@ -134,11 +134,11 @@ struct PantryView: View {
         }
     }
 
-    /// "<recipe>'nde kullanılıyor" for one recipe, "<n> tarifte kullanılıyor" for more.
+    /// "Kullanan tarif: <recipe>" for one recipe, "<n> tarifte kullanılıyor" for more.
     static func usageLine(_ recipes: [Recipe]) -> String? {
         switch recipes.count {
         case 0: nil
-        case 1: "\(recipes[0].name)'nde kullanılıyor"
+        case 1: "Kullanan tarif: \(recipes[0].name)"
         default: "\(recipes.count) tarifte kullanılıyor"
         }
     }
@@ -152,16 +152,13 @@ struct PantryView: View {
     }
 
     private func update(_ ingredient: Ingredient, name: String, category: IngredientCategory) async -> String? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let folded = TurkishText.fold(trimmed)
-        if live.contains(where: { $0.id != ingredient.id && TurkishText.fold($0.name) == folded }) {
-            return "\(trimmed) zaten var"
-        }
         var changed = ingredient
-        changed.name = trimmed
+        changed.name = name
         changed.category = category
-        await model.updateIngredient(changed)
-        return nil
+        if await model.updateIngredient(changed) { return nil }
+        let reason = model.message ?? "Malzeme kaydedilemedi"
+        model.message = nil
+        return reason
     }
 }
 

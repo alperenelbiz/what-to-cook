@@ -62,4 +62,20 @@ final class RecipeFormUITests: XCTestCase {
         XCTAssertEqual(lines.first { $0["ingredientId"] == nil }?["text"] as? String, "su")
         XCTAssertEqual(json["steps"] as? [String], ["Hepsini kaynat."])
     }
+
+    func testInvalidMinutesKeepsKaydetDisabled() throws {
+        let (app, _) = try FixtureLaunch.start(self)
+        XCTAssertTrue(app.staticTexts["Mercimek köftesi"].waitForExistence(timeout: 20))
+        app.buttons["Yeni tarif"].firstMatch.click()
+        let name = app.textFields["recipe-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.click()
+        name.typeText("Deneme")
+        XCTAssertTrue(app.buttons["Kaydet"].isEnabled)
+        let minutes = app.textFields["recipe-minutes"]
+        minutes.click()
+        minutes.typeText("abc")
+        XCTAssertTrue(app.staticTexts["Süre tam sayı olmalı"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Kaydet"].isEnabled)
+    }
 }
