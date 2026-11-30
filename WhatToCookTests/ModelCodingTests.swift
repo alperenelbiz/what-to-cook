@@ -1,0 +1,96 @@
+import Testing
+import Foundation
+@testable import WhatToCook
+
+struct ModelCodingTests {
+    private func object(_ data: Data) throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    private let recipeJSON = """
+    {
+      "version": 1,
+      "id": "6f1c",
+      "name": "Mercimek koftesi",
+      "type": "starter",
+      "rating": 5,
+      "lines": [{"text": "Yarim demet maydanoz", "amount": "2"}],
+      "steps": ["Mercimegi yika"],
+      "created": "2026-11-30T10:00:00Z",
+      "updated": "2026-11-30T10:00:00Z"
+    }
+    """
+
+    @Test func unknownKeysSurviveRoundTrip() throws {
+        let recipe = try ModelCoding.decoder().decode(Recipe.self, from: Data(recipeJSON.utf8))
+        let out = try ModelCoding.encoder().encode(recipe)
+        let top = try object(out)
+        #expect(top["rating"] as? Int == 5)
+        let lines = try #require(top["lines"] as? [[String: Any]])
+        #expect(lines.first?["amount"] as? String == "2")
+    }
+
+    @Test func absentOptionalsAreNotWritten() throws {
+        let recipe = try ModelCoding.decoder().decode(Recipe.self, from: Data(recipeJSON.utf8))
+        #expect(recipe.nutrition == nil && recipe.image == nil && recipe.source == nil && recipe.note == nil)
+        let top = try object(try ModelCoding.encoder().encode(recipe))
+        for key in ["nutrition", "image", "source", "note", "servings", "minutes"] {
+            #expect(top[key] == nil)
+        }
+        let lines = try #require(top["lines"] as? [[String: Any]])
+        #expect(lines.first?["ingredientId"] == nil)
+    }
+
+    @Test func datesWithAndWithoutFraction() throws {
+        struct Box: Codable { var d: Date }
+        let plain = try ModelCoding.decoder().decode(Box.self, from: Data(#"{"d":"2026-11-30T10:00:00Z"}"#.utf8))
+        let frac = try ModelCoding.decoder().decode(Box.self, from: Data(#"{"d":"2026-11-30T10:00:00.250Z"}"#.utf8))
+        #expect(frac.d.timeIntervalSince(plain.d) == 0.25)
+        let text = String(decoding: try ModelCoding.encoder().encode(frac), as: UTF8.self)
+        #expect(text.contains("2026-11-30T10:00:00.250Z"))
+    }
+
+    @Test func specSampleDecodes() throws {
+        let json = """
+        {
+          "version": 1,
+          "id": "6f1c0000-0000-0000-0000-000000000001",
+          "name": "Mercimek köftesi",
+          "type": "starter",
+          "servings": 4,
+          "minutes": 40,
+          "nutrition": {"kcal": 310, "protein": 14, "carbs": 48, "fat": 7},
+          "image": "6f1c.jpg",
+          "lines": [{"text": "Yarım demet maydanoz", "ingredientId": "abc"}],
+          "steps": ["Mercimeği yıka…", "…"],
+          "source": {"kind": "book", "text": "Kitap, s. 84"},
+          "note": "Pul biberi yarıya indir.",
+          "created": "2026-11-30T10:00:00Z",
+          "updated": "2026-11-30T10:00:00Z"
+        }
+        """
+        let recipe = try ModelCoding.decoder().decode(Recipe.self, from: Data(json.utf8))
+        #expect(recipe.type == .starter)
+        #expect(recipe.nutrition?.kcal == 310)
+        #expect(recipe.source?.kind == .book)
+        #expect(recipe.lines.first?.ingredientId == "abc")
+    }
+
+    @Test func deletedFalseIsNotWritten() throws {
+        let ing = Ingredient(id: "1", name: "Maydanoz", category: .vegetable,
+                             changed: Date(timeIntervalSince1970: 0), deleted: false, extra: [:])
+        let top = try object(try ModelCoding.encoder().encode(ing))
+        #expect(top["deleted"] == nil)
+        var gone = ing
+        gone.deleted = true
+        let top2 = try object(try ModelCoding.encoder().encode(gone))
+        #expect(top2["deleted"] as? Bool == true)
+    }
+
+    @Test func unknownCategoryFails() {
+        let json = #"{"id":"1","name":"Fistik","category":"nuts","changed":"2026-11-30T10:00:00Z"}"#
+        #expect(throws: (any Error).self) {
+            try ModelCoding.decoder().decode(Ingredient.self, from: Data(json.utf8))
+        }
+    }
+}
