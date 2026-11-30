@@ -1,0 +1,135 @@
+import SwiftUI
+
+/// The sidebar's rows (spec 8, mockup Mac window 6). Shopping is phase 2.
+enum SidebarItem: Hashable {
+    case recipes, pantry
+    case type(RecipeType)
+
+    var title: String {
+        switch self {
+        case .recipes: "Tarifler"
+        case .pantry: "Kiler"
+        case .type(let type): type.title
+        }
+    }
+}
+
+struct RootView: View {
+    @Environment(AppSession.self) private var session
+    @State private var selection: SidebarItem? = .recipes
+
+    var body: some View {
+        @Bindable var session = session
+        NavigationSplitView {
+            Sidebar(model: session.model, selection: $selection)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 236, max: 300)
+        } content: {
+            Text(selection?.title ?? "")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .navigationSplitViewColumnWidth(min: 300, ideal: 380, max: 480)
+        } detail: {
+            Text("Bir tarif seç")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let model = session.model { Banners(model: model) }
+        }
+        .frame(minWidth: 900, minHeight: 560)
+        .sheet(isPresented: .constant(session.needsFolder || session.showsFolderSheet)) {
+            FolderSheet().environment(session)
+        }
+    }
+}
+
+private struct Sidebar: View {
+    let model: AppModel?
+    @Binding var selection: SidebarItem?
+
+    var body: some View {
+        let live = model?.ingredients.values.filter { !$0.deleted } ?? []
+        let present = live.filter { model?.pantry[$0.id]?.present == true }.count
+        let recipes = Array(model?.recipes.values ?? [:].values)
+        List(selection: $selection) {
+            Label("Tarifler", systemImage: "book")
+                .badge(recipes.count)
+                .tag(SidebarItem.recipes)
+            Label("Kiler", systemImage: "basket")
+                .badge(Text("\(present) / \(live.count)"))
+                .tag(SidebarItem.pantry)
+            Section("Tür") {
+                ForEach(RecipeType.allCases, id: \.self) { type in
+                    Label(type.title, systemImage: Self.symbol(type))
+                        .badge(recipes.filter { $0.type == type }.count)
+                        .tag(SidebarItem.type(type))
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+
+    private static func symbol(_ type: RecipeType) -> String {
+        switch type {
+        case .starter: "fork.knife"
+        case .main: "frying.pan"
+        case .salad: "leaf"
+        case .soup, .dessert, .breakfast, .other: "fork.knife"
+        }
+    }
+}
+
+/// Read-only reasons (one line per file) and the last message, under the toolbar.
+private struct Banners: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(model.readOnly.keys.sorted(), id: \.self) { path in
+                banner("\(path): \(model.readOnly[path] ?? "")", tint: Palette.sumakWash, dismiss: nil)
+            }
+            if let message = model.message {
+                banner(message, tint: Palette.pulbiberWash) { model.message = nil }
+            }
+        }
+    }
+
+    private func banner(_ text: String, tint: Color, dismiss: (() -> Void)?) -> some View {
+        HStack {
+            Text(text).font(.callout)
+            Spacer()
+            if let dismiss {
+                Button("Kapat", systemImage: "xmark", action: dismiss)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(tint)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+#if os(macOS)
+/// Settings (Cmd+,): the folder and a way to change it.
+struct SettingsView: View {
+    @Environment(AppSession.self) private var session
+
+    var body: some View {
+        @Bindable var session = session
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Tarif klasörü").font(.headline)
+            Text(session.folder?.path ?? "Henüz seçilmedi")
+                .textSelection(.enabled)
+                .foregroundStyle(.secondary)
+            Button("Klasörü değiştir…") { session.showsFolderSheet = true }
+        }
+        .padding(24)
+        .frame(width: 460, alignment: .leading)
+        .sheet(isPresented: $session.showsFolderSheet) {
+            FolderSheet().environment(session)
+        }
+    }
+}
+#endif

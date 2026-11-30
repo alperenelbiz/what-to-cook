@@ -2,9 +2,29 @@ import SwiftUI
 
 @main
 struct WhatToCookApp: App {
+    @State private var session: AppSession?
+
+    init() {
+        // The unit tests run inside the app: there it opens no folder.
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        _session = State(initialValue: AppSession(options: LaunchOptions(arguments: CommandLine.arguments)))
+    }
+
     var body: some Scene {
         WindowGroup {
-            Text("What to Cook")
+            if let session {
+                RootView()
+                    .environment(session)
+                    .task { await session.start() }
+            }
         }
+        #if os(macOS)
+        Settings {
+            if let session {
+                SettingsView().environment(session)
+            }
+        }
+        .windowResizability(.contentSize)
+        #endif
     }
 }
