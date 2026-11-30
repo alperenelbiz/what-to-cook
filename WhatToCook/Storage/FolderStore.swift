@@ -1,12 +1,13 @@
 import Foundation
 
-/// The store on one folder of JSON files (spec 7.2): `ingredients.json`, `pantry.json`, `recipes/<id>.json` and
-/// `images/<id>.jpg`. Every read and write goes through `CoordinatedFiles`; one actor keeps the writes on one serial path.
+/// The store on one folder of JSON files (spec 7.2): `ingredients.json`, `pantry.json`, `shopping.json`,
+/// `recipes/<id>.json` and `images/<id>.jpg`. Every read and write goes through `CoordinatedFiles`; one actor keeps the
+/// writes on one serial path.
 ///
 /// Rules:
-/// - The entry files (`ingredients.json`, `pantry.json`) are merged with the file on disk inside every coordinated write
-///   (merge-before-write), so a change made by `wtc.py` or the other device since the last read is kept. Tombstones
-///   older than 90 days are dropped on write. Their iCloud conflict versions are merged in, then removed.
+/// - The entry files (`ingredients.json`, `pantry.json`, `shopping.json`) are merged with the file on disk inside every
+///   coordinated write (merge-before-write), so a change made by `wtc.py` or the other device since the last read is
+///   kept. Tombstones older than 90 days are dropped on write. Their iCloud conflict versions are merged in, then removed.
 /// - A recipe file is written whole. Of its conflict versions the newest by `updated` wins; the others are saved beside
 ///   it as `<id>.conflict-<yyyy-MM-dd-HHmmss>.json`. A version with no lines and no steps never wins over one with data.
 /// - A file with malformed JSON, a `version` above 1, a decode error or one iCloud has not downloaded is read-only for
@@ -51,6 +52,7 @@ actor FolderStore: RecipeStore {
         var snapshot = StoreSnapshot()
         snapshot.ingredients = readEntryFile(FolderLayout.ingredientsName, merge: Self.mergedIngredients) ?? IngredientsFile()
         snapshot.pantry = readEntryFile(FolderLayout.pantryName, merge: Self.mergedPantry) ?? PantryFile()
+        snapshot.shopping = readEntryFile(FolderLayout.shoppingName, merge: Self.mergedShopping) ?? ShoppingFile()
 
         for name in ICloudFiles.listing(of: recipesURL).sorted() {
             if let real = ICloudFiles.placeholders(in: [name], isKnown: ICloudFiles.isKnownInRecipes).first {
@@ -153,7 +155,7 @@ actor FolderStore: RecipeStore {
     func saveIngredients(_ file: IngredientsFile) async throws -> IngredientsFile {
         try saveEntryFile(file, path: FolderLayout.ingredientsName) { memory, disk, date in
             var merged = EntryMerge.merge(memory, disk ?? IngredientsFile())
-            merged.ingredients = Self.pruned(merged.ingredients, now: date).inFileOrder()
+            merged.ingredients = Self.pruned(merged.ingredients, id: \.id, now: date).inFileOrder()
             return merged
         }
     }
@@ -162,6 +164,14 @@ actor FolderStore: RecipeStore {
         try saveEntryFile(file, path: FolderLayout.pantryName) { memory, disk, date in
             var merged = EntryMerge.merge(memory, disk ?? PantryFile())
             merged.items = EntryMerge.pruneTombstones(merged.items, now: date)
+            return merged
+        }
+    }
+
+    func saveShopping(_ file: ShoppingFile) async throws -> ShoppingFile {
+        try saveEntryFile(file, path: FolderLayout.shoppingName) { memory, disk, date in
+            var merged = EntryMerge.merge(memory, disk ?? ShoppingFile())
+            merged.items = Self.pruned(merged.items, id: \.id, now: date)
             return merged
         }
     }
@@ -260,10 +270,11 @@ actor FolderStore: RecipeStore {
         }
     }
 
-    private nonisolated static func pruned(_ ingredients: [Ingredient], now: Date) -> [Ingredient] {
-        let kept = EntryMerge.pruneTombstones(Dictionary(ingredients.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }),
+    /// `entries` without the tombstones older than 90 days, in their order.
+    private nonisolated static func pruned<E: MergeableEntry>(_ entries: [E], id: (E) -> String, now: Date) -> [E] {
+        let kept = EntryMerge.pruneTombstones(Dictionary(entries.map { (id($0), $0) }, uniquingKeysWith: { a, _ in a }),
                                               now: now)
-        return ingredients.filter { kept[$0.id] != nil }
+        return entries.filter { kept[id($0)] != nil }
     }
 
     /// The `version` of a file, read before the file is decoded (a type such as `Recipe` does not keep it).
@@ -332,7 +343,7 @@ actor FolderStore: RecipeStore {
     nonisolated static func mergedIngredients(_ versions: [Data], now: Date) -> Data? {
         mergedVersions(versions) { (a: IngredientsFile, b: IngredientsFile) in EntryMerge.merge(a, b) } prune: { file in
             var file = file
-            file.ingredients = pruned(file.ingredients, now: now).inFileOrder()
+            file.ingredients = pruned(file.ingredients, id: \.id, now: now).inFileOrder()
             return file
         }
     }
@@ -342,6 +353,15 @@ actor FolderStore: RecipeStore {
         mergedVersions(versions) { (a: PantryFile, b: PantryFile) in EntryMerge.merge(a, b) } prune: { file in
             var file = file
             file.items = EntryMerge.pruneTombstones(file.items, now: now)
+            return file
+        }
+    }
+
+    /// The merge of every version of `shopping.json`, in merged order; see `mergedIngredients`.
+    nonisolated static func mergedShopping(_ versions: [Data], now: Date) -> Data? {
+        mergedVersions(versions) { (a: ShoppingFile, b: ShoppingFile) in EntryMerge.merge(a, b) } prune: { file in
+            var file = file
+            file.items = pruned(file.items, id: \.id, now: now)
             return file
         }
     }

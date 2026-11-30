@@ -4,9 +4,10 @@ import Foundation
 nonisolated struct StoreSnapshot: Sendable, Equatable {
     var ingredients: IngredientsFile
     var pantry: PantryFile
+    var shopping: ShoppingFile
     /// Recipes by id.
     var recipes: [String: Recipe]
-    /// The files this run must not write, by path relative to the folder (`pantry.json`, `recipes/<id>.json`), with the
+    /// The files this run must not write, by path relative to the folder (`pantry.json`, `shopping.json`, `recipes/<id>.json`), with the
     /// Turkish reason shown to the user (`ReadOnlyReason`). A read-only entry file loads as empty; a read-only recipe
     /// is left out of `recipes`.
     var readOnly: [String: String]
@@ -15,8 +16,10 @@ nonisolated struct StoreSnapshot: Sendable, Equatable {
     var conflictBackups: [String]
 
     init(ingredients: IngredientsFile = IngredientsFile(), pantry: PantryFile = PantryFile(),
-         recipes: [String: Recipe] = [:], readOnly: [String: String] = [:], conflictBackups: [String] = []) {
-        self.ingredients = ingredients; self.pantry = pantry; self.recipes = recipes; self.readOnly = readOnly
+         shopping: ShoppingFile = ShoppingFile(), recipes: [String: Recipe] = [:], readOnly: [String: String] = [:],
+         conflictBackups: [String] = []) {
+        self.ingredients = ingredients; self.pantry = pantry; self.shopping = shopping; self.recipes = recipes
+        self.readOnly = readOnly
         self.conflictBackups = conflictBackups
     }
 }
@@ -28,6 +31,8 @@ nonisolated protocol RecipeStore: Sendable {
     func saveIngredients(_ file: IngredientsFile) async throws -> IngredientsFile
     /// Merges `file` with the file on disk, writes the result and returns it (spec 7.2, merge-before-write).
     func savePantry(_ file: PantryFile) async throws -> PantryFile
+    /// Merges `file` with the file on disk, writes the result and returns it (spec 7.2, merge-before-write).
+    func saveShopping(_ file: ShoppingFile) async throws -> ShoppingFile
     func saveRecipe(_ recipe: Recipe) async throws
     /// Removes the recipe's file and its photo.
     func deleteRecipe(id: String) async throws
@@ -50,6 +55,7 @@ nonisolated enum ReadOnlyReason {
 nonisolated enum FolderLayout {
     static let ingredientsName = "ingredients.json"
     static let pantryName = "pantry.json"
+    static let shoppingName = "shopping.json"
     static let recipesFolder = "recipes"
     static let imagesFolder = "images"
 

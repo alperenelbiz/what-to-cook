@@ -6,7 +6,7 @@ import Foundation
 /// file is read-only ("iCloud'dan henüz inmedi") and never written.
 nonisolated enum ICloudFiles {
     /// The names of the known files directly in the folder.
-    static let known: Set<String> = [FolderLayout.ingredientsName, FolderLayout.pantryName]
+    static let known: Set<String> = [FolderLayout.ingredientsName, FolderLayout.pantryName, FolderLayout.shoppingName]
 
     /// Whether `name` is a known file of the folder itself.
     @Sendable static func isKnownInFolder(_ name: String) -> Bool { known.contains(name) }

@@ -13,7 +13,7 @@ struct ICloudFilesTests {
     }
 
     @Test func theKnownNamesAreTheEntryFiles() {
-        #expect(ICloudFiles.known == ["ingredients.json", "pantry.json"])
+        #expect(ICloudFiles.known == ["ingredients.json", "pantry.json", "shopping.json"])
     }
 
     @Test func aRequestAsksEachPlaceholderOnceByItsRealURL() throws {

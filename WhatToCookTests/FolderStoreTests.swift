@@ -558,6 +558,154 @@ struct FolderStoreTests {
         #expect(decoded.ingredients.map(\.id) == [Self.mercimek, Self.bulgur, Self.maydanoz, Self.tazeSogan])
     }
 
+    // MARK: Shopping list
+
+    @Test func missingShoppingFileIsEmptyAndCreatedOnSave() async throws {
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        let file = folder.appending(path: "shopping.json")
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        let snapshot = try await store.load()
+        #expect(snapshot.shopping == ShoppingFile()); #expect(snapshot.readOnly.isEmpty)
+        let shopping = ShoppingFile(items: [
+            ShoppingItem(id: Self.maydanoz, ingredientId: Self.maydanoz, text: "Maydanoz", recipeIds: [Self.kofte],
+                         changed: Self.now),
+            ShoppingItem(id: "free-1", text: "Peçete", changed: Self.now)])
+        #expect(try await store.saveShopping(shopping) == shopping)
+        #expect(try ModelCoding.decoder().decode(ShoppingFile.self, from: Data(contentsOf: file)) == shopping)
+        #expect(try json(file)["version"] as? Int == 1)
+        #expect(try await store.load().shopping == shopping)
+
+        // The first save creates the file; one that arrived after the load is not replaced, the next save merges with it.
+        let other = tempDir(), late = FolderStore(folder: other, now: { Self.now })
+        _ = try await late.load()
+        let arrived = ShoppingFile(items: [ShoppingItem(id: "a", text: "A", changed: Self.now)])
+        try FolderStore.encode(arrived).write(to: other.appending(path: "shopping.json"))
+        let mine = ShoppingFile(items: [ShoppingItem(id: "b", text: "B", changed: Self.now)])
+        await #expect(throws: FileError.appeared) { _ = try await late.saveShopping(mine) }
+        #expect(try ModelCoding.decoder().decode(ShoppingFile.self, from: Data(contentsOf: other.appending(path: "shopping.json")))
+                == arrived)
+        #expect(try await late.saveShopping(mine).items.map(\.id) == ["b", "a"])
+    }
+
+    @Test func saveShoppingKeepsWhatDiskGained() async throws {
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        let file = folder.appending(path: "shopping.json")
+        let start = ShoppingFile(items: [
+            ShoppingItem(id: Self.maydanoz, ingredientId: Self.maydanoz, text: "Maydanoz", recipeIds: [Self.kofte],
+                         changed: Self.now.addingTimeInterval(-600)),
+            ShoppingItem(id: Self.tazeSogan, ingredientId: Self.tazeSogan, text: "Taze soğan",
+                         changed: Self.now.addingTimeInterval(-600))])
+        try FolderStore.encode(start).write(to: file)
+        var shopping = try await store.load().shopping
+        #expect(shopping == start)
+        // The other device added a free item and checked taze soğan since the load; this one checks maydanoz.
+        var onDisk = start
+        onDisk.items[1].removed = true; onDisk.items[1].changed = Self.now.addingTimeInterval(-60)
+        onDisk.items.append(ShoppingItem(id: "free-1", text: "Peçete", changed: Self.now.addingTimeInterval(-60)))
+        try FolderStore.encode(onDisk).write(to: file)
+        shopping.items[0].removed = true; shopping.items[0].changed = Self.now
+
+        let saved = try await store.saveShopping(shopping)
+        #expect(saved.items.map(\.id) == [Self.maydanoz, Self.tazeSogan, "free-1"])
+        #expect(saved.items.map(\.removed) == [true, true, false])
+        #expect(try ModelCoding.decoder().decode(ShoppingFile.self, from: Data(contentsOf: file)) == saved)
+    }
+
+    /// Malformed JSON, a newer `version` and a missing `version` make `shopping.json` read-only: a save writes nothing.
+    @Test func malformedShoppingIsReadOnly() async throws {
+        let cases: [(String, String, Bool)] = [
+            ("{\"version\":1,\"items\":[{\"id\":", "Bu dosya okunamadı", false),
+            (#"{"version":2,"items":[]}"#, "Bu dosya daha yeni bir sürümle yazılmış", true),
+            (#"{"items":[]}"#, "Bu dosya okunamadı", false),
+            (#"{"version":1,"items":[{"id":"x"}]}"#, "Bu dosya okunamadı", false)]
+        for (text, reason, newer) in cases {
+            let folder = try fixtureCopy("folder-basic"), store = store(folder)
+            let file = folder.appending(path: "shopping.json"), before = Data(text.utf8)
+            try before.write(to: file)
+            let snapshot = try await store.load()
+            #expect(snapshot.readOnly == ["shopping.json": reason], "\(text)")
+            #expect(snapshot.shopping == ShoppingFile())
+            await #expect(throws: FileError.notRewritable(newerVersion: newer)) {
+                _ = try await store.saveShopping(ShoppingFile(items: [ShoppingItem(id: "x", text: "X", changed: Self.now)]))
+            }
+            #expect(try Data(contentsOf: file) == before, "\(text)")
+        }
+
+        // Not downloaded yet: read-only, nothing written beside the placeholder.
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        try Data().write(to: folder.appending(path: ".shopping.json.icloud"))
+        #expect(try await store.load().readOnly == ["shopping.json": "iCloud'dan henüz inmedi"])
+        await #expect(throws: FileError.notRewritable(newerVersion: false)) { _ = try await store.saveShopping(ShoppingFile()) }
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "shopping.json").path))
+
+        // A conflict version of a newer `version`: every version stays and the file is read-only.
+        let conflicted = try fixtureCopy("folder-basic"), file = conflicted.appending(path: "shopping.json")
+        try FolderStore.encode(ShoppingFile(items: [ShoppingItem(id: "a", text: "A", changed: Self.now)])).write(to: file)
+        let before = try Data(contentsOf: file)
+        let newer = FolderStore(folder: conflicted, now: { Self.now },
+                                resolver: fakeResolver(for: file, extra: Data(#"{"version":2,"items":[]}"#.utf8), now: Self.now))
+        #expect(try await newer.load().readOnly == ["shopping.json": "Bu dosya daha yeni bir sürümle yazılmış"])
+        await #expect(throws: FileError.notRewritable(newerVersion: true)) { _ = try await newer.saveShopping(ShoppingFile()) }
+        #expect(try Data(contentsOf: file) == before)
+    }
+
+    /// Removed items older than 90 days are dropped on write and when conflict versions merge; newer ones and live items
+    /// stay, in the merged order.
+    @Test func shoppingTombstonesPrunedAfter90Days() async throws {
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        _ = try await store.load()
+        let file = ShoppingFile(items: [
+            ShoppingItem(id: "live", text: "Canlı", changed: Self.now.addingTimeInterval(-200 * 86_400)),
+            ShoppingItem(id: "old", text: "Eski", changed: Self.now.addingTimeInterval(-91 * 86_400), removed: true),
+            ShoppingItem(id: "recent", text: "Yeni", changed: Self.now.addingTimeInterval(-10 * 86_400), removed: true)])
+        let saved = try await store.saveShopping(file)
+        #expect(saved.items.map(\.id) == ["live", "recent"])
+        let onDisk = try ModelCoding.decoder().decode(ShoppingFile.self,
+                                                      from: Data(contentsOf: folder.appending(path: "shopping.json")))
+        #expect(onDisk == saved)
+
+        let encoder = ModelCoding.encoder(), decoder = ModelCoding.decoder()
+        let theirs = ShoppingFile(items: [
+            ShoppingItem(id: "new", text: "Öteki cihaz", changed: Self.now),
+            ShoppingItem(id: "live", text: "Canlı", changed: Self.now, removed: true)])
+        let merged = try #require(FolderStore.mergedShopping([try encoder.encode(file), try encoder.encode(theirs)], now: Self.now))
+        let result = try decoder.decode(ShoppingFile.self, from: merged)
+        #expect(result.items.map(\.id) == ["live", "recent", "new"]); #expect(result.items[0].removed)
+        #expect(FolderStore.mergedShopping([try encoder.encode(file), Data("{".utf8)], now: Self.now) == nil)
+        #expect(FolderStore.mergedShopping([Data(#"{"version":2,"items":[]}"#.utf8), try encoder.encode(theirs)],
+                                           now: Self.now) == nil)
+
+        // The load merges a conflict version of this build in.
+        let path = folder.appending(path: "shopping.json")
+        let loading = FolderStore(folder: folder, now: { Self.now },
+                                  resolver: fakeResolver(for: path, extra: try FolderStore.encode(theirs), now: Self.now))
+        let loaded = try await loading.load()
+        #expect(loaded.shopping.items.map(\.id) == ["live", "recent", "new"]); #expect(loaded.readOnly.isEmpty)
+    }
+
+    @Test func shoppingRoundTripKeepsUnknownKeys() async throws {
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        let file = folder.appending(path: "shopping.json")
+        let text = #"""
+        {"version": 1, "future": {"sort": "aisle"}, "items": [
+          {"id": "free-1", "text": "Peçete", "recipeIds": [], "changed": "2026-11-30T10:00:00Z", "store": "Migros"}]}
+        """#
+        try Data(text.utf8).write(to: file)
+        var shopping = try await store.load().shopping
+        #expect(shopping.items.map(\.text) == ["Peçete"])
+        shopping.items[0].text = "Kağıt peçete"; shopping.items[0].changed = Self.now
+        _ = try await store.saveShopping(shopping)
+
+        let written = try json(file)
+        #expect(written["version"] as? Int == 1)
+        #expect((written["future"] as? [String: Any])?["sort"] as? String == "aisle")
+        let items = try #require(written["items"] as? [[String: Any]])
+        #expect(items[0]["text"] as? String == "Kağıt peçete")
+        #expect(items[0]["store"] as? String == "Migros")
+        #expect(items[0]["removed"] == nil)
+        #expect(try await store.load().shopping == shopping)
+    }
+
     static func png(width: Int, height: Int) throws -> Data {
         let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                              space: CGColorSpace(name: CGColorSpace.sRGB)!,

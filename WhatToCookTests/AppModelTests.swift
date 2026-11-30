@@ -6,6 +6,7 @@ import Testing
 actor FakeStore: RecipeStore {
     var snapshot: StoreSnapshot
     var pantrySaves: [PantryFile] = []
+    var shoppingSaves: [ShoppingFile] = []
     var ingredientSaves: [IngredientsFile] = []
     var recipeSaves: [Recipe] = []
     var deletedRecipes: [String] = []
@@ -13,7 +14,7 @@ actor FakeStore: RecipeStore {
     var failSaves = false
     /// The next ingredients save fails, later ones succeed.
     var failOnce = false
-    /// "pantry" or "recipe": the next such save waits until `release()`.
+    /// "pantry", "shopping" or "recipe": the next such save waits until `release()`.
     var holdNext: String?
     var held: [CheckedContinuation<Void, Never>] = []
     var loadOverride: StoreSnapshot?
@@ -52,6 +53,12 @@ actor FakeStore: RecipeStore {
         await holdIfAsked("pantry")
         if failSaves { throw Failure() }
         pantrySaves.append(file); snapshot.pantry = file; return file
+    }
+
+    func saveShopping(_ file: ShoppingFile) async throws -> ShoppingFile {
+        await holdIfAsked("shopping")
+        if failSaves { throw Failure() }
+        shoppingSaves.append(file); snapshot.shopping = file; return file
     }
 
     func saveRecipe(_ recipe: Recipe) async throws {
