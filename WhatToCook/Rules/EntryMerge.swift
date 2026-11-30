@@ -10,6 +10,10 @@ extension Ingredient: MergeableEntry {
     nonisolated var isTombstone: Bool { deleted }
 }
 
+extension ShoppingItem: MergeableEntry {
+    nonisolated var isTombstone: Bool { removed }
+}
+
 extension PantryEntry: MergeableEntry {
     nonisolated var isTombstone: Bool { false }
 }
@@ -36,20 +40,36 @@ nonisolated enum EntryMerge {
 
     /// Order: `a`'s ingredients, then ids only `b` has, in `b`'s order. Keeps `a.version`.
     static func merge(_ a: IngredientsFile, _ b: IngredientsFile) -> IngredientsFile {
-        var byID: [String: Ingredient] = [:]
+        IngredientsFile(
+            version: a.version,
+            ingredients: mergeOrdered(a.ingredients, b.ingredients, id: \.id),
+            extra: mergeExtra(a.extra, b.extra))
+    }
+
+    /// Same order rule as the ingredients merge. No pruning.
+    static func merge(_ a: ShoppingFile, _ b: ShoppingFile) -> ShoppingFile {
+        ShoppingFile(
+            version: a.version,
+            items: mergeOrdered(a.items, b.items, id: \.id),
+            extra: mergeExtra(a.extra, b.extra))
+    }
+
+    /// Union by id keeping `a`'s order, then ids only `b` has in `b`'s order; `winner` decides shared ids.
+    private static func mergeOrdered<E: MergeableEntry>(
+        _ a: [E], _ b: [E], id: (E) -> String
+    ) -> [E] {
+        var byID: [String: E] = [:]
         var order: [String] = []
-        for item in a.ingredients + b.ingredients {
-            if let existing = byID[item.id] {
-                byID[item.id] = winner(existing, item)
+        for item in a + b {
+            let key = id(item)
+            if let existing = byID[key] {
+                byID[key] = winner(existing, item)
             } else {
-                byID[item.id] = item
-                order.append(item.id)
+                byID[key] = item
+                order.append(key)
             }
         }
-        return IngredientsFile(
-            version: a.version,
-            ingredients: order.compactMap { byID[$0] },
-            extra: mergeExtra(a.extra, b.extra))
+        return order.compactMap { byID[$0] }
     }
 
     static func merge(_ a: PantryFile, _ b: PantryFile) -> PantryFile {
