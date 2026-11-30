@@ -390,6 +390,22 @@ struct AppModelShoppingTests {
         #expect(await store.pantrySaves.isEmpty)
     }
 
+    @Test func typedIngredientNameLinksToTheIngredient() async {
+        let snapshot = StoreSnapshot(
+            ingredients: IngredientsFile(ingredients: [ingredient("a", "Taze soğan"), ingredient("d", "Nane", deleted: true)]))
+        let (model, _) = await model(snapshot)
+        // The exact name (Turkish case-folded, trimmed) of a live ingredient adds that ingredient, not a free item.
+        #expect(await model.addFree("  TAZE SOĞAN "))
+        #expect(model.shopping.keys.sorted() == ["a"])
+        #expect(model.shopping["a"]?.ingredientId == "a")
+        #expect(await model.addFree("taze soğan") == false)
+        // A deleted ingredient's name, or a name that only starts the same, stays a free item.
+        #expect(await model.addFree("Nane"))
+        #expect(await model.addFree("Taze"))
+        let free = model.shopping.values.filter { $0.ingredientId == nil }.compactMap(\.text).sorted()
+        #expect(free == ["Nane", "Taze"])
+    }
+
     @Test func failedShoppingSaveSetsMessage() async {
         let (model, store) = await model(StoreSnapshot())
         await store.setFailSaves(true)

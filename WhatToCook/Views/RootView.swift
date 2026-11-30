@@ -48,19 +48,22 @@ struct RootView: View {
                 Sidebar(model: session.model, selection: $selection)
                     .navigationSplitViewColumnWidth(min: 200, ideal: 236, max: 300)
             } detail: {
-                if let model = session.model {
-                    if selection == .shopping {
-                        ShoppingPage(model: model, search: search)
-                            .navigationTitle("Alışveriş")
-                    } else {
-                        PantryView(model: model, search: search, filter: pantryFilter, showsNewIngredient: $showsNewIngredient)
-                            .navigationTitle("Kiler")
-                            .inspector(isPresented: $showsShoppingInspector) {
-                                ShoppingList(model: model, compact: true)
-                                    .inspectorColumnWidth(min: 300, ideal: 340, max: 380)
-                            }
+                Group {
+                    if let model = session.model {
+                        if selection == .shopping {
+                            ShoppingPage(model: model, search: search)
+                                .navigationTitle("Alışveriş")
+                        } else {
+                            PantryView(model: model, search: search, filter: pantryFilter, showsNewIngredient: $showsNewIngredient)
+                                .navigationTitle("Kiler")
+                                .inspector(isPresented: $showsShoppingInspector) {
+                                    ShoppingList(model: model, compact: true)
+                                        .inspectorColumnWidth(min: 300, ideal: 340, max: 380)
+                                }
+                        }
                     }
                 }
+                .bannered(session.model)
             }
         } else {
             NavigationSplitView {
@@ -73,13 +76,16 @@ struct RootView: View {
                 .navigationTitle(selection?.title ?? "")
                 .navigationSplitViewColumnWidth(min: 320, ideal: 420, max: 520)
             } detail: {
-                if let recipe = selectedRecipe, let model = session.model {
-                    RecipeDetail(recipe: recipe, model: model)
-                } else if let model = session.model {
-                    TodayView(model: model, type: typeFilter,
-                              openRecipe: { recipeID = $0 },
-                              openPantry: { selection = .pantry })
+                Group {
+                    if let recipe = selectedRecipe, let model = session.model {
+                        RecipeDetail(recipe: recipe, model: model)
+                    } else if let model = session.model {
+                        TodayView(model: model, type: typeFilter,
+                                  openRecipe: { recipeID = $0 },
+                                  openPantry: { selection = .pantry })
+                    }
                 }
+                .bannered(session.model)
             }
         }
     }
@@ -184,9 +190,6 @@ struct RootView: View {
             }
         }
         #endif
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if let model = session.model { Banners(model: model) }
-        }
         .frame(minWidth: 1000, minHeight: 560)
         .sheet(isPresented: .constant(session.needsFolder)) {
             FolderSheet().environment(session)
@@ -221,6 +224,18 @@ private struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
+    }
+}
+
+private extension View {
+    /// The banners go on the main column, not across the whole window: a window-wide inset sits under the sidebar's
+    /// transparent title bar and its text runs over the first sidebar rows.
+    func bannered(_ model: AppModel?) -> some View {
+        // Full size first: a short view (an empty state) would otherwise carry the banner down to its middle.
+        frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .top, spacing: 0) {
+            if let model { Banners(model: model) }
+        }
     }
 }
 

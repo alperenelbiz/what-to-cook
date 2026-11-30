@@ -256,10 +256,17 @@ final class AppModel {
         return await saveFiles(pantry: false, shopping: true)
     }
 
-    /// Adds a free-text item. False when nothing was changed (file blocked, text empty or already listed, save failed).
+    /// Adds a free-text item. Text equal (Turkish case-folded, trimmed) to a live ingredient's name adds that
+    /// ingredient instead, so checking it marks the pantry. False when nothing was changed (file blocked, text empty
+    /// or already listed, save failed).
     @discardableResult
     func addFree(_ text: String) async -> Bool {
         guard !isBlocked(FolderLayout.shoppingName) else { return false }
+        let folded = TurkishText.fold(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        if !folded.isEmpty,
+           let match = ingredients.values.first(where: { !$0.deleted && TurkishText.fold($0.name) == folded }) {
+            return await addToList(ingredientId: match.id)
+        }
         let updated = ShoppingRules.addFree(text, to: shopping, id: UUID().uuidString.lowercased(), now: now())
         guard updated != shopping else { return false }
         shopping = updated
