@@ -17,6 +17,25 @@ enum SidebarItem: Hashable {
 struct RootView: View {
     @Environment(AppSession.self) private var session
     @State private var selection: SidebarItem? = .recipes
+    @State private var recipeID: String?
+    @State private var search = ""
+    @State private var showsForm = false
+    @State private var confirmsDelete = false
+
+    private var showsRecipes: Bool {
+        switch selection {
+        case .recipes, .type: true
+        case .pantry, nil: false
+        }
+    }
+
+    private var typeFilter: RecipeType? {
+        if case .type(let type) = selection { type } else { nil }
+    }
+
+    private var selectedRecipe: Recipe? {
+        recipeID.flatMap { session.model?.recipes[$0] }
+    }
 
     var body: some View {
         @Bindable var session = session
@@ -24,19 +43,76 @@ struct RootView: View {
             Sidebar(model: session.model, selection: $selection)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 236, max: 300)
         } content: {
-            Text(selection?.title ?? "")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if showsRecipes {
+                RecipeList(model: session.model, type: typeFilter, search: search, selection: $recipeID) {
+                    showsForm = true
+                }
+                .navigationTitle(selection?.title ?? "")
                 .navigationSplitViewColumnWidth(min: 300, ideal: 380, max: 480)
+            } else {
+                Text(selection?.title ?? "")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .navigationSplitViewColumnWidth(min: 300, ideal: 380, max: 480)
+            }
         } detail: {
-            Text("Bir tarif seç")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if showsRecipes, let recipe = selectedRecipe, let model = session.model {
+                RecipeDetail(recipe: recipe, model: model)
+            } else {
+                Text("Bir tarif seç")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
+        .searchable(text: $search, prompt: "Tarif veya malzeme ara")
+        .toolbar {
+            if showsRecipes {
+                ToolbarItemGroup {
+                    Button("Düzenle", systemImage: "pencil") { showsForm = true }
+                        .disabled(selectedRecipe == nil)
+                    Button("Sil", systemImage: "trash") { confirmsDelete = true }
+                        .disabled(selectedRecipe == nil)
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Yeni tarif", systemImage: "plus") { showsForm = true }
+                        .labelStyle(.titleAndIcon)
+                        .buttonStyle(.glassProminent)
+                        .tint(Palette.pulbiberFill)
+                }
+            }
+        }
+        .confirmationDialog("Tarifi sil?", isPresented: $confirmsDelete, titleVisibility: .visible) {
+            Button("Sil", role: .destructive) {
+                guard let id = recipeID, let model = session.model else { return }
+                recipeID = nil
+                Task { await model.deleteRecipe(id) }
+            }
+            Button("Vazgeç", role: .cancel) {}
+        }
+        .sheet(isPresented: $showsForm) {
+            // The recipe form is Task 10.
+            VStack(spacing: 16) {
+                Text("Tarif formu").font(.headline)
+                Text("Tarif formu yakında.").foregroundStyle(.secondary)
+                Button("Kapat") { showsForm = false }
+            }
+            .padding(32)
+            .frame(minWidth: 320)
+        }
+        .onChange(of: selection) { recipeID = nil }
+        #if DEBUG
+        .task(id: session.model?.recipes.count) {
+            // `-selectRecipe <name>`: opens that recipe's page (screenshots).
+            if recipeID == nil, let name = LaunchOptions(arguments: CommandLine.arguments).selectRecipe,
+               let found = session.model?.recipes.values.first(where: { TurkishText.fold($0.name) == TurkishText.fold(name) }) {
+                recipeID = found.id
+            }
+        }
+        #endif
         .safeAreaInset(edge: .top, spacing: 0) {
             if let model = session.model { Banners(model: model) }
         }
-        .frame(minWidth: 900, minHeight: 560)
+        .frame(minWidth: 1000, minHeight: 560)
         .sheet(isPresented: .constant(session.needsFolder)) {
             FolderSheet().environment(session)
         }
@@ -67,6 +143,9 @@ private struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
+        #if DEBUG && os(macOS)
+        .capturableSidebar()
+        #endif
     }
 
     private static func symbol(_ type: RecipeType) -> String {

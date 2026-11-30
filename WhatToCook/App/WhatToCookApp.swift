@@ -15,9 +15,17 @@ struct WhatToCookApp: App {
             if let session {
                 RootView()
                     .environment(session)
-                    .task { await session.start() }
+                    .task {
+                        await session.start()
+                        #if DEBUG && os(macOS)
+                        await DebugSnapshot.runIfAsked(LaunchOptions(arguments: CommandLine.arguments))
+                        #endif
+                    }
             }
         }
+        #if os(macOS)
+        .defaultSize(width: 1280, height: 800)
+        #endif
         #if os(macOS)
         Settings {
             if let session {

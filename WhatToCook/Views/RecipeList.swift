@@ -1,0 +1,74 @@
+import SwiftUI
+
+/// The content column: recipes sectioned by readiness (spec 6.1), filtered by the sidebar type and the search text.
+struct RecipeList: View {
+    let model: AppModel?
+    let type: RecipeType?
+    let search: String
+    @Binding var selection: String?
+    let onNew: () -> Void
+
+    private var visible: [Recipe] {
+        guard let model else { return [] }
+        let all = Array(model.recipes.values)
+        let query = TurkishText.fold(search)
+        guard !query.isEmpty else { return all }
+        return all.filter { recipe in
+            TurkishText.fold(recipe.name).contains(query)
+                || recipe.lines.contains { line in
+                    TurkishText.fold(line.text).contains(query)
+                        || line.ingredientId.flatMap { model.ingredients[$0] }
+                            .map { !$0.deleted && TurkishText.fold($0.name).contains(query) } == true
+                }
+        }
+    }
+
+    var body: some View {
+        if let model {
+            if model.recipes.isEmpty {
+                ContentUnavailableView {
+                    Label("Henüz tarif yok", systemImage: "book")
+                } description: {
+                    Text("Claude Code ile eklemek için: CLAUDE.md")
+                } actions: {
+                    Button("Yeni tarif", action: onNew).buttonStyle(.glassProminent).tint(Palette.pulbiberFill)
+                }
+            } else {
+                list(model)
+            }
+        } else {
+            Color.clear
+        }
+    }
+
+    @ViewBuilder private func list(_ model: AppModel) -> some View {
+        let sections = Readiness.sections(visible, ingredients: model.ingredients, pantry: model.pantry, type: type)
+        if sections.isEmpty {
+            if search.isEmpty {
+                ContentUnavailableView("Bu türde tarif yok", systemImage: "book")
+            } else {
+                ContentUnavailableView.search(text: search)
+            }
+        } else {
+            List(selection: $selection) {
+                ForEach(Array(sections.enumerated()), id: \.offset) { index, entry in
+                    Section {
+                        ForEach(entry.1) { recipe in
+                            RecipeRow(recipe: recipe,
+                                      readiness: Readiness.of(recipe, ingredients: model.ingredients, pantry: model.pantry),
+                                      imageURL: recipe.image.map { model.imageURL($0) })
+                                .tag(recipe.id)
+                        }
+                    } header: {
+                        if index == 0 {
+                            Text(entry.0.title).font(.title3.bold()).foregroundStyle(.primary)
+                        } else {
+                            Text(entry.0.title).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .listStyle(.inset)
+        }
+    }
+}

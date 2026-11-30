@@ -1,0 +1,36 @@
+import SwiftUI
+import ImageIO
+
+/// A recipe photo, or the `fork.knife` placeholder when there is none or the file is missing or unreadable.
+struct RecipePhoto: View {
+    let url: URL?
+    /// Longest edge in pixels the picture is decoded at.
+    let maxPixels: Int
+    @State private var picture: Image?
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.quaternary)
+            if let picture {
+                picture.resizable().scaledToFill()
+            } else {
+                Image(systemName: "fork.knife").foregroundStyle(.secondary)
+            }
+        }
+        .task(id: url) { picture = await Self.load(url, maxPixels: maxPixels) }
+    }
+
+    private nonisolated static func load(_ url: URL?, maxPixels: Int) async -> Image? {
+        guard let url else { return nil }
+        return await Task.detached(priority: .userInitiated) { () -> Image? in
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+            ]
+            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+            return Image(decorative: cg, scale: 1)
+        }.value
+    }
+}

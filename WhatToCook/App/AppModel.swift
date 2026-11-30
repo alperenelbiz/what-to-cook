@@ -26,6 +26,9 @@ final class AppModel {
         self.now = now
     }
 
+    /// Where a recipe's photo file is (it may not exist: the view shows a placeholder then).
+    func imageURL(_ name: String) -> URL { store.imageURL(name) }
+
     // MARK: Serial path
 
     private func serial<T: Sendable>(_ work: @escaping @MainActor () async -> T) async -> T {
