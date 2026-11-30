@@ -238,6 +238,19 @@ struct FolderStoreTests {
         #expect(Set(try await store.load().recipes.keys) == [Self.corba])
     }
 
+    /// A recipe's `image` field may name another recipe's photo: a delete removes only `images/<id>.jpg`.
+    @Test func deleteRecipeKeepsAPhotoAnotherRecipeUses() async throws {
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        let snapshot = try await store.load()
+        let shared = try await store.saveImage(Data([0xFF, 0xD8, 0xFF, 0xD9]), recipeId: Self.corba)
+        var corba = try #require(snapshot.recipes[Self.corba]); corba.image = shared
+        var kofte = try #require(snapshot.recipes[Self.kofte]); kofte.image = shared
+        try await store.saveRecipe(corba); try await store.saveRecipe(kofte)
+        try await store.deleteRecipe(id: Self.kofte)
+        #expect(FileManager.default.fileExists(atPath: store.imageURL(shared).path))
+        #expect(try await store.load().recipes[Self.corba]?.image == shared)
+    }
+
     /// An id that is not one plain name never reaches a path outside the folder.
     @Test func idsMustBePlainNames() async throws {
         let folder = try fixtureCopy("folder-basic"), store = store(folder)
@@ -350,13 +363,15 @@ struct FolderStoreTests {
         #expect(FolderStore.recipeConflictPlan([try recipeData(updated: 0, lines: 0, steps: 0), empty]) == .settle(winner: 1))
     }
 
-    /// A current file this app must not rewrite leaves every version; a conflict version it cannot read never wins (it is
-    /// saved beside the file as a backup, so nothing is lost).
+    /// A current file this app must not rewrite, or any version of a newer `version`, leaves every version; a malformed
+    /// conflict version never wins (it is saved beside the file as a backup, so nothing is lost).
     @Test func anUnreadableRecipeVersion() throws {
         let newer = try recipeData(updated: 90, version: 2)
         #expect(FolderStore.recipeConflictPlan([newer, try recipeData(updated: 0)]) == .leave)
         #expect(FolderStore.recipeConflictPlan([Data("{".utf8), try recipeData(updated: 0)]) == .leave)
-        #expect(FolderStore.recipeConflictPlan([try recipeData(updated: 0), newer]) == .settle(winner: 0))
+        // A newer build's version is never demoted to a backup: every version is left (the file turns read-only).
+        #expect(FolderStore.recipeConflictPlan([try recipeData(updated: 0), newer]) == .leave)
+        #expect(FolderStore.recipeConflictPlan([try recipeData(updated: 0), try recipeData(updated: 5), newer]) == .leave)
         #expect(FolderStore.recipeConflictPlan([try recipeData(updated: 0), Data("{".utf8)]) == .settle(winner: 0))
     }
 
@@ -383,6 +398,92 @@ struct FolderStoreTests {
                                                                            now: Self.now))
         let file = try decoder.decode(IngredientsFile.self, from: mergedIngredients)
         #expect(file.ingredients.map(\.id) == ["x", "y"]); #expect(file.ingredients[0].name == "X")
+    }
+
+    // MARK: Conflicts through the resolver seam
+
+    /// A resolver that gives one file one extra conflict version and does what `CoordinatedFiles` does with the plan:
+    /// backups of the losers beside the file, the winner written. Every other file has no conflict.
+    private func fakeResolver(for target: URL, extra: Data, now: Date) -> ConflictResolver {
+        ConflictResolver(
+            settle: { url, plan, now in
+                guard UserFolder.isSameFolder(url, target) else { return nil }
+                let versions = [(date: now, data: try Data(contentsOf: url)), (date: now, data: extra)]
+                guard case .settle(let winner) = plan(versions) else { return nil }
+                var backups: [URL] = []
+                for (index, version) in versions.enumerated() where index != winner {
+                    let backup = CoordinatedFiles.freeConflictURL(for: url, at: now)
+                    try version.data.write(to: backup)
+                    backups.append(backup)
+                }
+                if winner != 0 { try versions[winner].data.write(to: url) }
+                return backups.first
+            },
+            merge: { url, merge in
+                guard UserFolder.isSameFolder(url, target) else { return false }
+                guard let merged = merge([try Data(contentsOf: url), extra]) else { return false }
+                try merged.write(to: url)
+                return true
+            })
+    }
+
+    /// Spec 7.2, "the app says so once": a recipe conflict settled by the load is reported with its backup's path.
+    @Test func aSettledRecipeConflictIsReported() async throws {
+        let folder = try fixtureCopy("folder-basic"), file = folder.appending(path: "recipes/\(Self.kofte).json")
+        var other = try ModelCoding.decoder().decode(Recipe.self, from: Data(contentsOf: file))
+        other.name = "Mercimek köftesi (öteki cihaz)"
+        other.updated = Self.now
+        let store = FolderStore(folder: folder, now: { Self.now },
+                                resolver: fakeResolver(for: file, extra: try FolderStore.encode(other), now: Self.now))
+        let snapshot = try await store.load()
+        let backup = "recipes/" + CoordinatedFiles.conflictName(for: file, at: Self.now)
+        #expect(snapshot.conflictBackups == [backup])
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: backup).path))
+        #expect(snapshot.recipes[Self.kofte]?.name == "Mercimek köftesi (öteki cihaz)")
+        #expect(snapshot.readOnly.isEmpty)
+        // Reported once: the next load settles nothing more.
+        let quiet = FolderStore(folder: folder, now: { Self.now })
+        #expect(try await quiet.load().conflictBackups.isEmpty)
+    }
+
+    /// A conflict version written by a newer build: every version stays and the recipe is read-only.
+    @Test func aNewerRecipeConflictVersionMakesTheFileReadOnly() async throws {
+        let folder = try fixtureCopy("folder-basic"), file = folder.appending(path: "recipes/\(Self.kofte).json")
+        let before = try Data(contentsOf: file)
+        let newer = try recipeData(updated: 90, version: 2)
+        let store = FolderStore(folder: folder, now: { Self.now }, resolver: fakeResolver(for: file, extra: newer, now: Self.now))
+        let snapshot = try await store.load()
+        #expect(snapshot.readOnly == ["recipes/\(Self.kofte).json": "Bu dosya daha yeni bir sürümle yazılmış"])
+        #expect(snapshot.recipes[Self.kofte] == nil); #expect(snapshot.conflictBackups.isEmpty)
+        let recipe = try ModelCoding.decoder().decode(Recipe.self, from: before)
+        await #expect(throws: FileError.notRewritable(newerVersion: true)) { try await store.saveRecipe(recipe) }
+        await #expect(throws: FileError.notRewritable(newerVersion: true)) { try await store.deleteRecipe(id: Self.kofte) }
+        #expect(try Data(contentsOf: file) == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "recipes").path).count == 2)
+    }
+
+    /// The same for an entry file: a newer conflict version is not merged, and the file is read-only.
+    @Test func aNewerEntryConflictVersionMakesTheFileReadOnly() async throws {
+        let folder = try fixtureCopy("folder-basic"), file = folder.appending(path: "pantry.json")
+        let before = try Data(contentsOf: file)
+        let store = FolderStore(folder: folder, now: { Self.now },
+                                resolver: fakeResolver(for: file, extra: Data(#"{"version":2,"items":{}}"#.utf8), now: Self.now))
+        let snapshot = try await store.load()
+        #expect(snapshot.readOnly == ["pantry.json": "Bu dosya daha yeni bir sürümle yazılmış"])
+        await #expect(throws: FileError.notRewritable(newerVersion: true)) { _ = try await store.savePantry(PantryFile()) }
+        #expect(try Data(contentsOf: file) == before)
+    }
+
+    /// An entry-file conflict version of this build is merged in by the load.
+    @Test func anEntryConflictVersionIsMergedByTheLoad() async throws {
+        let folder = try fixtureCopy("folder-basic"), file = folder.appending(path: "pantry.json")
+        let other = PantryFile(items: [Self.maydanoz: PantryEntry(present: true, changed: Self.now)])
+        let store = FolderStore(folder: folder, now: { Self.now },
+                                resolver: fakeResolver(for: file, extra: try FolderStore.encode(other), now: Self.now))
+        let snapshot = try await store.load()
+        #expect(snapshot.pantry.items[Self.maydanoz]?.present == true)
+        #expect(snapshot.pantry.items[Self.mercimek]?.present == true)
+        #expect(snapshot.readOnly.isEmpty); #expect(snapshot.conflictBackups.isEmpty)
     }
 
     // MARK: Changes

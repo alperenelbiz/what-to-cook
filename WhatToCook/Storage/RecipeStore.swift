@@ -10,10 +10,14 @@ nonisolated struct StoreSnapshot: Sendable, Equatable {
     /// Turkish reason shown to the user (`ReadOnlyReason`). A read-only entry file loads as empty; a read-only recipe
     /// is left out of `recipes`.
     var readOnly: [String: String]
+    /// The conflict backups this load wrote, by path relative to the folder (`recipes/<id>.conflict-….json`): two
+    /// devices changed a recipe offline, the newest was kept and the others saved beside it. The app says so once.
+    var conflictBackups: [String]
 
     init(ingredients: IngredientsFile = IngredientsFile(), pantry: PantryFile = PantryFile(),
-         recipes: [String: Recipe] = [:], readOnly: [String: String] = [:]) {
+         recipes: [String: Recipe] = [:], readOnly: [String: String] = [:], conflictBackups: [String] = []) {
         self.ingredients = ingredients; self.pantry = pantry; self.recipes = recipes; self.readOnly = readOnly
+        self.conflictBackups = conflictBackups
     }
 }
 

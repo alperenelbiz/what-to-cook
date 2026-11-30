@@ -22,10 +22,15 @@ actor FolderStore: RecipeStore {
     /// The relative paths of the files the last load (or a later write) found on disk: a save to any other path creates
     /// its file (`creating`: a file that arrived meanwhile is not replaced).
     private var existing: Set<String> = []
+    /// The conflict backups written by the current load, by relative path.
+    private var backups: [String] = []
+    private let resolver: ConflictResolver
 
-    init(folder: URL, now: @escaping @Sendable () -> Date = Date.init) {
+    /// `resolver` is the `NSFileVersion` plumbing; tests pass a fake, since a real conflict needs two devices.
+    init(folder: URL, now: @escaping @Sendable () -> Date = Date.init, resolver: ConflictResolver = .files) {
         self.folder = folder
         self.now = now
+        self.resolver = resolver
     }
 
     // MARK: Loading
@@ -38,6 +43,7 @@ actor FolderStore: RecipeStore {
         }
         readOnly = [:]
         existing = []
+        backups = []
         let recipesURL = folder.appending(path: FolderLayout.recipesFolder)
         Self.requestDownloads(in: folder, isKnown: ICloudFiles.isKnownInFolder)
         Self.requestDownloads(in: recipesURL, isKnown: ICloudFiles.isKnownInRecipes)
@@ -57,30 +63,59 @@ actor FolderStore: RecipeStore {
             if let recipe = readRecipe(id: id) { snapshot.recipes[id] = recipe }
         }
         snapshot.readOnly = readOnly
+        snapshot.conflictBackups = backups
         return snapshot
     }
 
     /// Reads one entry file after merging its conflict versions. Nil when it is missing or read-only (then recorded).
+    /// A conflict version of a newer `version` leaves every version as it is and makes the file read-only: this build
+    /// must not write over what a newer build wrote.
     private func readEntryFile<F: Decodable>(_ name: String, merge: @escaping ([Data], Date) -> Data?) -> F? {
         let url = folder.appending(path: name), date = now()
+        var newer = false
         // A failed merge leaves every version as it is; the current file is still read below.
-        _ = try? CoordinatedFiles.mergeConflicts(of: url) { merge($0, date) }
-        return read(F.self, path: name)
+        _ = try? resolver.merge(url) { versions in
+            newer = Self.anyNewer(versions)
+            return newer ? nil : merge(versions, date)
+        }
+        let file = read(F.self, path: name)
+        if newer {
+            readOnly[name] = ReadOnlyReason.newerVersion
+            return nil
+        }
+        return file
     }
 
-    /// Reads one recipe file after settling its conflict versions. Nil when it is read-only (then recorded).
+    /// Reads one recipe file after settling its conflict versions. Nil when it is read-only (then recorded). A backup
+    /// written for a losing version is added to `backups`; a version of a newer `version` makes the file read-only.
     private func readRecipe(id: String) -> Recipe? {
         let path = FolderLayout.recipePath(id), url = folder.appending(path: path)
+        var newer = false
         // A failed backup throws before any version is removed: every version stays, the current file is read below.
-        _ = try? CoordinatedFiles.settleConflicts(of: url, plan: { Self.recipeConflictPlan($0.map(\.data)) },
-                                                  backupsAt: now())
-        guard let recipe = read(Recipe.self, path: path) else { return nil }
+        let backup = try? resolver.settle(url, { versions in
+            newer = Self.anyNewer(versions.map(\.data))
+            return Self.recipeConflictPlan(versions.map(\.data))
+        }, now())
+        if let backup, let backupPath = relativePath(of: backup) { backups.append(backupPath) }
+        let recipe = read(Recipe.self, path: path)
+        if newer {
+            readOnly[path] = ReadOnlyReason.newerVersion
+            return nil
+        }
+        guard let recipe else { return nil }
         guard recipe.id == id else {
             // Saving it would write another file than the one read: never rewrite it.
             readOnly[path] = ReadOnlyReason.unreadable
             return nil
         }
         return recipe
+    }
+
+    /// `url`'s path relative to the folder (`recipes/<id>.conflict-….json`); nil outside it.
+    private func relativePath(of url: URL) -> String? {
+        let inner = UserFolder.pathComponents(url), outer = UserFolder.pathComponents(folder)
+        guard inner.count > outer.count, Array(inner.prefix(outer.count)) == outer else { return nil }
+        return inner.dropFirst(outer.count).joined(separator: "/")
     }
 
     /// The decoded file at `path`; nil when there is none, or when it is read-only (recorded with its reason).
@@ -172,19 +207,11 @@ actor FolderStore: RecipeStore {
         try Self.checkID(id)
         let path = FolderLayout.recipePath(id)
         try refuseIfReadOnly(path)
-        var image: String?
-        try CoordinatedFiles.removeChecked(folder.appending(path: path)) { onDisk in
-            if let reason = Self.recipeRefusal(onDisk) { return reason }
-            image = (try? Self.decodeChecked(Recipe.self, from: onDisk))?.image
-            return nil
-        }
+        try CoordinatedFiles.removeChecked(folder.appending(path: path), refusal: Self.recipeRefusal)
         existing.remove(path)
+        // Only the photo `saveImage` wrote for this id: a recipe's `image` field may name a photo another recipe uses.
         // The recipe is gone: a photo left behind is only a stray file, so its removal does not fail the delete.
-        var names = ["\(id).jpg"]
-        if let image, FolderLayout.isPlainName(image), !names.contains(image) { names.append(image) }
-        for name in names {
-            try? CoordinatedFiles.removeChecked(folder.appending(path: FolderLayout.imagesFolder).appending(path: name))
-        }
+        try? CoordinatedFiles.removeChecked(folder.appending(path: FolderLayout.imagesFolder).appending(path: "\(id).jpg"))
     }
 
     // MARK: Photos
@@ -276,11 +303,21 @@ actor FolderStore: RecipeStore {
 
     // MARK: Conflict decisions
 
-    /// Which version of a recipe file wins (index 0 is the current file). A current file this app must not rewrite:
+    /// Whether any of the versions was written by a newer build (`version` above 1).
+    nonisolated static func anyNewer(_ versions: [Data]) -> Bool {
+        let decoder = ModelCoding.decoder()
+        return versions.contains { data in
+            (try? decoder.decode(VersionPeek.self, from: data)).map { $0.version > FolderLayout.fileVersion } == true
+        }
+    }
+
+    /// Which version of a recipe file wins (index 0 is the current file). A current file this app must not rewrite, or
+    /// any version of a newer `version` (a newer build's file is never written over, nor demoted to a backup):
     /// `.leave`. Else the newest `updated` among the versions this app reads wins, but a version with no lines and no
-    /// steps never wins over one with data; a tie keeps the earlier version. A conflict version this app cannot read never
-    /// wins; it is saved beside the file like every other loser, so nothing is lost.
+    /// steps never wins over one with data; a tie keeps the earlier version. A malformed conflict version (not a newer
+    /// one) never wins; it is saved beside the file like every other loser, so nothing is lost.
     nonisolated static func recipeConflictPlan(_ versions: [Data]) -> ConflictPlan {
+        if anyNewer(versions) { return .leave }
         let recipes = versions.map { try? decodeChecked(Recipe.self, from: $0) }
         guard let current = recipes.first, current != nil else { return .leave }
         let readable = recipes.indices.filter { recipes[$0] != nil }
@@ -319,4 +356,17 @@ actor FolderStore: RecipeStore {
         guard let first = files.first else { return nil }
         return try? encode(prune(files.dropFirst().reduce(first, merge)))
     }
+}
+
+/// The `NSFileVersion` plumbing of `FolderStore`: thin, so the decisions stay in pure functions. Tests pass a fake that
+/// calls the decision with chosen versions, since a real conflict version needs two devices.
+nonisolated struct ConflictResolver: Sendable {
+    /// Settles a recipe file's versions by the plan; returns the first backup written, nil when nothing was settled.
+    var settle: @Sendable (_ url: URL, _ plan: ([(date: Date, data: Data)]) -> ConflictPlan, _ now: Date) throws -> URL?
+    /// Merges an entry file's versions (nil from the merge: leave them); true when merged.
+    var merge: @Sendable (_ url: URL, _ merge: ([Data]) -> Data?) throws -> Bool
+
+    static let files = ConflictResolver(
+        settle: { url, plan, now in try CoordinatedFiles.settleConflicts(of: url, plan: plan, backupsAt: now) },
+        merge: { url, merge in try CoordinatedFiles.mergeConflicts(of: url, merge: merge) })
 }
