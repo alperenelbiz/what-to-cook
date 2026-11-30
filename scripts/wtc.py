@@ -81,6 +81,31 @@ def _atomic_write(dest: Path, data: bytes) -> None:
         raise
 
 
+def _create_noclobber(target: Path, data: bytes, label: str) -> None:
+    """Creates `target` with `data`, failing if it exists. Same-folder temp then `os.link`; where the
+    filesystem refuses hard links, falls back to an exclusive create. Never leaves a temp file."""
+    staged = target.parent / f".{target.name}.{uuid.uuid4().hex}.tmp"
+    try:
+        with open(staged, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.link(staged, target)
+        except FileExistsError as error:
+            raise WtcError(f"{label} already exists; add-recipe never overwrites") from error
+        except OSError:
+            try:
+                with open(target, "xb") as handle:
+                    handle.write(data)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except FileExistsError as error:
+                raise WtcError(f"{label} already exists; add-recipe never overwrites") from error
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def _plain_name(name: str) -> bool:
     return bool(name) and not name.startswith(".") and "/" not in name and "\\" not in name and "\0" not in name
 
@@ -277,6 +302,9 @@ def cmd_add_recipe(folder: Path, path: str, photo: str | None, create: bool) -> 
     if target.exists():
         raise WtcError(f"recipes/{recipe_id}.json already exists; add-recipe never overwrites")
 
+    if photo and (folder / "images" / f"{recipe_id}.jpg").exists():
+        raise WtcError(f"images/{recipe_id}.jpg already exists; add-recipe never overwrites")
+
     data, _ = _read_ingredients(folder)
     live = _live(data)
     live_ids = {e["id"] for e in live}
@@ -316,34 +344,21 @@ def cmd_add_recipe(folder: Path, path: str, photo: str | None, create: bool) -> 
 
         stamp = now_iso()
         result: dict[str, Any] = {"version": FILE_VERSION, "id": recipe_id}
-        result.update({k: v for k, v in recipe.items() if k not in ("id", "version", "lines", "created", "updated")})
+        result.update({k: v for k, v in recipe.items() if k not in ("id", "version", "lines", "created", "updated", "image")})
         result["lines"] = lines
         result["created"] = stamp
         result["updated"] = stamp
 
-        image_dest = None
+        image_dest = folder / "images" / f"{recipe_id}.jpg"
         if scaled:
-            (folder / "images").mkdir(exist_ok=True)
-            image_dest = folder / "images" / f"{recipe_id}.jpg"
             result["image"] = image_dest.name
         recipes_dir.mkdir(exist_ok=True)
 
-        # The recipe goes last and is linked into place: it fails instead of overwriting.
-        tmp_recipe = Path(work) / "recipe.json"
-        tmp_recipe.write_bytes(_dump(result))
-        staged = recipes_dir / f".{recipe_id}.json.{uuid.uuid4().hex}.tmp"
-        staged.write_bytes(tmp_recipe.read_bytes())
-        try:
-            if image_dest and scaled:
-                staged_img = folder / "images" / f".{recipe_id}.jpg.{uuid.uuid4().hex}.tmp"
-                staged_img.write_bytes(scaled.read_bytes())
-                os.replace(staged_img, image_dest)
-            try:
-                os.link(staged, target)
-            except FileExistsError as error:
-                raise WtcError(f"recipes/{recipe_id}.json already exists; add-recipe never overwrites") from error
-        finally:
-            staged.unlink(missing_ok=True)
+        # Recipe first, photo last; both are created without clobbering anything.
+        _create_noclobber(target, _dump(result), f"recipes/{recipe_id}.json")
+        if scaled:
+            (folder / "images").mkdir(exist_ok=True)
+            _create_noclobber(image_dest, scaled.read_bytes(), f"images/{recipe_id}.jpg")
     print(recipe_id)
     return 0
 
@@ -374,6 +389,9 @@ def main(argv: list[str] | None = None) -> int:
     except WtcError as error:
         for problem in error.problems:
             print(problem)
+        return 1
+    except Exception as error:  # noqa: BLE001 - one line, exit 1, never a traceback
+        print(f"unexpected error: {type(error).__name__}: {error}")
         return 1
 
 

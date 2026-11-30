@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import shutil
@@ -192,3 +193,63 @@ def test_photo_is_scaled_into_images(folder, tmp_path, capsys):
     assert (folder / "images" / f"{rid}.jpg").exists()
     recipe = json.loads((folder / "recipes" / f"{rid}.json").read_text(encoding="utf-8"))
     assert recipe["image"] == f"{rid}.jpg"
+
+
+def _leftovers(folder):
+    return [p for p in folder.rglob("*") if p.name.endswith(".tmp")]
+
+
+def test_link_not_supported_falls_back_to_exclusive_create(folder, tmp_path, monkeypatch, capsys):
+    def no_link(*a, **k):
+        raise OSError(errno.EPERM, "not permitted")
+
+    monkeypatch.setattr(os, "link", no_link)
+    src = write_recipe(tmp_path, [{"text": "x", "ingredientId": MERCIMEK}])
+    assert run(folder, "add-recipe", str(src)) == 0
+    rid = capsys.readouterr().out.strip().splitlines()[-1]
+    assert (folder / "recipes" / f"{rid}.json").exists()
+    assert not _leftovers(folder)
+
+
+def test_fallback_still_refuses_existing_target(folder, tmp_path, monkeypatch):
+    monkeypatch.setattr(os, "link", lambda *a, **k: (_ for _ in ()).throw(OSError(errno.ENOTSUP, "no")))
+    existing = folder / "recipes" / "7a6f0c2e-5d1b-4e8a-b3c4-2a1b0c9d8e01.json"
+    before = existing.read_bytes()
+    src = write_recipe(tmp_path, [{"text": "x", "ingredientId": MERCIMEK}], id="7a6f0c2e-5d1b-4e8a-b3c4-2a1b0c9d8e01")
+    assert run(folder, "add-recipe", str(src)) == 1
+    assert existing.read_bytes() == before
+    assert not _leftovers(folder)
+
+
+def test_existing_image_refused_and_nothing_written(folder, tmp_path):
+    import subprocess
+    (folder / "images").mkdir()
+    img = folder / "images" / "fixed-id.jpg"
+    img.write_bytes(b"old")
+    png = tmp_path / "p.png"
+    subprocess.run(["sips", "-s", "format", "png", "-z", "20", "20",
+                    "/System/Library/Desktop Pictures/Solid Colors/Black.png", "--out", str(png)],
+                   capture_output=True)
+    if not png.exists():
+        pytest.skip("no source image for sips")
+    before = (folder / "ingredients.json").read_bytes()
+    recipes = sorted(os.listdir(folder / "recipes"))
+    src = write_recipe(tmp_path, [{"text": "tuz", "ingredient": "Tuz", "category": "spice"}], id="fixed-id")
+    assert run(folder, "add-recipe", str(src), "--photo", str(png), "--create-ingredients") == 1
+    assert img.read_bytes() == b"old"
+    assert (folder / "ingredients.json").read_bytes() == before
+    assert sorted(os.listdir(folder / "recipes")) == recipes
+    assert not _leftovers(folder)
+
+
+def test_input_image_key_is_dropped(folder, tmp_path, capsys):
+    src = write_recipe(tmp_path, [{"text": "x", "ingredientId": MERCIMEK}], image="../x")
+    assert run(folder, "add-recipe", str(src)) == 0
+    rid = capsys.readouterr().out.strip().splitlines()[-1]
+    assert "image" not in json.loads((folder / "recipes" / f"{rid}.json").read_text(encoding="utf-8"))
+
+
+def test_unexpected_error_is_one_line_exit_1(folder, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(wtc, "cmd_ingredients", lambda f: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert run(folder, "ingredients") == 1
+    assert capsys.readouterr().out.strip() == "unexpected error: RuntimeError: boom"
