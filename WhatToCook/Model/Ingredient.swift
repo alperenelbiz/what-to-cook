@@ -55,6 +55,21 @@ nonisolated struct Ingredient: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
+nonisolated extension Array where Element == Ingredient {
+    /// The order of the file: category in the app's fixed order, then the folded name, then the id. The same set always
+    /// gives the same bytes, so a save does not rewrite the file in another order.
+    func inFileOrder() -> [Ingredient] {
+        let rank = Dictionary(uniqueKeysWithValues: IngredientCategory.allCases.enumerated().map { ($1, $0) })
+        return sorted { a, b in
+            let (ra, rb) = (rank[a.category] ?? 0, rank[b.category] ?? 0)
+            if ra != rb { return ra < rb }
+            let (na, nb) = (TurkishText.fold(a.name), TurkishText.fold(b.name))
+            if na != nb { return na < nb }
+            return a.id < b.id
+        }
+    }
+}
+
 nonisolated struct IngredientsFile: Codable, Sendable, Equatable {
     var version: Int
     var ingredients: [Ingredient]

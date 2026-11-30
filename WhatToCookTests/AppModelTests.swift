@@ -339,12 +339,94 @@ struct AppModelTests {
         #expect(await blocked.save(recipe("x"), photo: nil) == false)
     }
 
+    @Test func flushReturnsOnlyAfterAHeldSaveIsReleased() async {
+        let (model, store) = await model(StoreSnapshot())
+        await store.hold("pantry")
+        let edit = Task { await model.setPresent("a", true) }
+        await waitUntil { await store.heldCount == 1 }
+        #expect(model.hasPendingWork)
+        let flushed = FlagBox()
+        let flush = Task { await model.flush(); flushed.set() }
+        for _ in 0..<200 { await Task.yield() }
+        #expect(flushed.value == false)
+        #expect(await store.pantrySaves.isEmpty)
+        await store.release()
+        await flush.value
+        #expect(flushed.value)
+        #expect(await store.pantrySaves.count == 1)
+        await edit.value
+        #expect(model.hasPendingWork == false)
+    }
+
+    @Test func flushWithNothingQueuedReturns() async {
+        let (model, _) = await model(StoreSnapshot())
+        await model.flush()
+        #expect(model.hasPendingWork == false)
+    }
+
+    @Test func aPhotoChangeOnDiskIsObservablePerRecipe() async {
+        let (model, _) = await model(StoreSnapshot(recipes: ["r": recipe("r"), "s": recipe("s")]))
+        #expect(model.imageVersion("r") == 0)
+        model.noteImageChanged(path: "images/r.jpg")
+        #expect(model.imageVersion("r") == 1)
+        #expect(model.imageVersion("s") == 0)
+        model.noteImageChanged(path: "pantry.json")
+        model.noteImageChanged(path: "recipes/r.json")
+        model.noteImageChanged(path: "images/.jpg")
+        #expect(model.imageVersion("r") == 1)
+        model.noteImageChanged(path: "images/r.jpg")
+        #expect(model.imageVersion("r") == 2)
+    }
+
+    @Test func replacingAPhotoThroughASaveBumpsItsVersion() async {
+        let (model, _) = await model(StoreSnapshot())
+        await model.save(recipe("r"), photo: Data([1]))
+        #expect(model.imageVersion("r") == 1)
+        await model.save(recipe("r"), photo: Data([2]))
+        #expect(model.imageVersion("r") == 2)
+        await model.save(recipe("r"), photo: nil)
+        #expect(model.imageVersion("r") == 2)
+    }
+
+    @Test func aRecipeFromTheFutureStillGetsALaterUpdated() async {
+        var future = recipe("r")
+        future.updated = Self.now.addingTimeInterval(3600)
+        let (model, store) = await model(StoreSnapshot(recipes: ["r": future]))
+        await model.save(recipe("r"), photo: nil)
+        let saved = await store.recipeSaves.last
+        #expect(saved?.updated == future.updated.addingTimeInterval(0.001))
+        #expect(model.recipes["r"]?.updated == future.updated.addingTimeInterval(0.001))
+    }
+
+    @Test func ingredientsAreWrittenInCategoryThenNameOrder() async {
+        let list = [
+            Ingredient(id: "4", name: "Süt", category: .dairy, changed: Self.earlier),
+            Ingredient(id: "2", name: "Zeytin", category: .vegetable, changed: Self.earlier),
+            Ingredient(id: "1", name: "Mercimek", category: .protein, changed: Self.earlier),
+            Ingredient(id: "3", name: "Ispanak", category: .vegetable, changed: Self.earlier),
+            Ingredient(id: "5", name: "ısırgan", category: .vegetable, changed: Self.earlier),
+        ]
+        let (model, store) = await model(StoreSnapshot(ingredients: IngredientsFile(ingredients: list)))
+        await model.addIngredient(name: "Zencefil", category: .vegetable)
+        await model.addIngredient(name: "Elma", category: .fruit)
+        let names = await store.ingredientSaves.last?.ingredients.map(\.name)
+        // Folded names compare by code point, so the dotless ı sorts after z: the order is only meant to be stable.
+        #expect(names == ["Mercimek", "Zencefil", "Zeytin", "Ispanak", "ısırgan", "Elma", "Süt"])
+    }
+
     @Test func deleteRecipeRemovesIt() async {
         let (model, store) = await model(StoreSnapshot(recipes: ["r": recipe("r")]))
         await model.deleteRecipe("r")
         #expect(model.recipes["r"] == nil)
         #expect(await store.deletedRecipes == ["r"])
     }
+}
+
+final class FlagBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    var value: Bool { lock.withLock { flag } }
+    func set() { lock.withLock { flag = true } }
 }
 
 extension FakeStore {

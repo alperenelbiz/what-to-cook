@@ -57,13 +57,18 @@ nonisolated final class FolderPresenter: NSObject, NSFilePresenter, FolderWatchi
     }
 
     /// The path of a data file relative to `folder`: a `*.json` directly in it (`pantry.json`) or in `recipes/`
-    /// (`recipes/<id>.json`). Nil for anything else: a hidden file or iCloud placeholder, a file that is not JSON, a file
-    /// in another subfolder, a recipe's conflict backup, a file outside the folder.
+    /// (`recipes/<id>.json`), or a photo `images/<id>.jpg`. Nil for anything else: a hidden file or iCloud placeholder, a
+    /// file that is not JSON, a file in another subfolder, a recipe's conflict backup, a file outside the folder.
     static func relativePath(of url: URL, in folder: URL) -> String? {
         let inner = UserFolder.pathComponents(url), outer = UserFolder.pathComponents(folder)
         guard inner.count > outer.count, Array(inner.prefix(outer.count)) == outer else { return nil }
         let rest = Array(inner.dropFirst(outer.count))
-        guard let name = rest.last, name.hasSuffix(".json"), !name.hasPrefix(".") else { return nil }
+        guard let name = rest.last, !name.hasPrefix(".") else { return nil }
+        // A recipe photo: `images/<id>.jpg`.
+        if rest.count == 2, rest[0] == FolderLayout.imagesFolder, name.hasSuffix(".jpg"), name.count > ".jpg".count {
+            return rest.joined(separator: "/")
+        }
+        guard name.hasSuffix(".json") else { return nil }
         switch rest.count {
         case 1: return name
         case 2 where rest[0] == FolderLayout.recipesFolder && FolderLayout.recipeID(ofFileNamed: name) != nil:

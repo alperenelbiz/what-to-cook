@@ -205,7 +205,7 @@ struct RecipeForm: View {
                     if let photoPreview {
                         photoPreview.resizable().scaledToFill()
                     } else if let file = recipe?.image {
-                        RecipePhoto(url: model.imageURL(file), maxPixels: 1200)
+                        RecipePhoto(url: model.imageURL(file), maxPixels: 1200, version: model.imageVersion(recipeId))
                     } else {
                         VStack(spacing: 6) {
                             Image(systemName: "camera").font(.title2)
@@ -350,8 +350,7 @@ struct RecipeForm: View {
     }
 
     private static func text(_ value: Double?) -> String {
-        guard let value else { return "" }
-        return value == value.rounded() ? String(Int(value)) : String(value).replacingOccurrences(of: ".", with: ",")
+        NumberText.field(value)
     }
 
     /// Reads and scales the picked photo off the main actor; the preview is decoded once, from the scaled JPEG.

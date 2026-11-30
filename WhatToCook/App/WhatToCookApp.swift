@@ -3,6 +3,9 @@ import SwiftUI
 @main
 struct WhatToCookApp: App {
     @State private var session: AppSession?
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
+    #endif
 
     init() {
         // The unit tests run inside the app: there it opens no folder.
@@ -15,7 +18,12 @@ struct WhatToCookApp: App {
             if let session {
                 RootView()
                     .environment(session)
-                    .task { await session.start() }
+                    .task {
+                        #if os(macOS)
+                        appDelegate.session = session
+                        #endif
+                        await session.start()
+                    }
             }
         }
         #if os(macOS)
@@ -31,3 +39,33 @@ struct WhatToCookApp: App {
         #endif
     }
 }
+
+#if os(macOS)
+/// Quitting waits until every queued write is done (at most 10 s), so the last change reaches the file.
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    var session: AppSession?
+    /// True from the first answer to a `.terminateLater` until the app quits: it is answered once.
+    private var answered = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model = session?.model, model.hasPendingWork else { return .terminateNow }
+        answered = false
+        Task {
+            await model.flush()
+            answer(sender)
+        }
+        // A write that hangs (a coordinated write waiting for iCloud) must not keep the app from quitting.
+        Task {
+            try? await Task.sleep(for: .seconds(10))
+            answer(sender)
+        }
+        return .terminateLater
+    }
+
+    private func answer(_ sender: NSApplication) {
+        guard !answered else { return }
+        answered = true
+        sender.reply(toApplicationShouldTerminate: true)
+    }
+}
+#endif

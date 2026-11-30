@@ -161,7 +161,9 @@ struct CoordinatedFilesTests {
         #expect(path("/tmp/f/pantry.json") == "pantry.json")
         #expect(path("/private/tmp/f/ingredients.json") == "ingredients.json")
         #expect(path("/tmp/f/recipes/6f1c.json") == "recipes/6f1c.json")
-        for p in ["/tmp/f", "/tmp/f/.pantry.json.icloud", "/tmp/f/recipes/.6f1c.json.icloud", "/tmp/f/images/a.jpg",
+        #expect(path("/tmp/f/images/6f1c.jpg") == "images/6f1c.jpg")
+        for p in ["/tmp/f", "/tmp/f/.pantry.json.icloud", "/tmp/f/recipes/.6f1c.json.icloud", "/tmp/f/images/.a.jpg.icloud",
+                  "/tmp/f/images/.jpg", "/tmp/f/images/a.png", "/tmp/f/images/x/a.jpg", "/tmp/f/recipes/a.jpg", "/tmp/f/a.jpg",
                   "/tmp/f/recipes/6f1c.conflict-2026-11-12-101500.json", "/tmp/f/images/a.json", "/tmp/f/recipes",
                   "/tmp/f/recipes/x/y.json", "/tmp/g/pantry.json", "/tmp/f-other/pantry.json", "/tmp/f/notes.txt"] {
             #expect(path(p) == nil, "\(p)")

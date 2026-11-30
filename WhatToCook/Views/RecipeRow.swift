@@ -5,17 +5,18 @@ struct RecipeRow: View {
     let recipe: Recipe
     let readiness: RecipeReadiness
     let imageURL: URL?
+    var imageVersion = 0
 
     private var meta: String {
         var parts = [recipe.type.title]
         if let minutes = recipe.minutes { parts.append("\(minutes) dk") }
-        if let kcal = recipe.nutrition?.kcal { parts.append("\(Int(kcal.rounded())) kcal") }
+        if let kcal = recipe.nutrition?.kcal, let text = NumberText.whole(kcal) { parts.append("\(text) kcal") }
         return parts.joined(separator: " · ")
     }
 
     var body: some View {
         HStack(spacing: 12) {
-            RecipePhoto(url: imageURL, maxPixels: 132)
+            RecipePhoto(url: imageURL, maxPixels: 132, version: imageVersion)
                 .frame(width: 44, height: 44)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator, lineWidth: 1))

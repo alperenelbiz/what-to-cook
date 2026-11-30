@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "id": "9b8c7d6e-1a2b-4c3d-8e4f-5a6b7c8d9e01",
+  "name": "Fırın mücver",
+  "type": "main",
+  "servings": 4,
+  "minutes": 45,
+  "steps": [
+    "Kabakları rendele.",
+    "Fırında pişir."
+  ],
+  "nutrition": {
+    "kcal": 210.5,
+    "protein": 9,
+    "carbs": 18,
+    "fat": 11.5
+  },
+  "source": {
+    "kind": "book",
+    "text": "Kitap, s. 84"
+  },
+  "lines": [
+    {
+      "text": "Yarım demet maydanoz",
+      "ingredientId": "0d4c5e1a-7b2f-4c3e-9a10-1f2e3d4c5b03"
+    },
+    {
+      "text": "2 adet kabak",
+      "ingredientId": "28eed965-ccbe-4f13-b23c-354a0f5f3fdc"
+    },
+    {
+      "text": "Bir tutam tuz"
+    }
+  ],
+  "created": "2026-11-30T08:25:16.715Z",
+  "updated": "2026-11-30T08:25:16.715Z"
+}

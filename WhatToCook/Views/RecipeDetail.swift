@@ -18,7 +18,7 @@ struct RecipeDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if let image = recipe.image {
-                    RecipePhoto(url: model.imageURL(image), maxPixels: 1600)
+                    RecipePhoto(url: model.imageURL(image), maxPixels: 1600, version: model.imageVersion(recipe.id))
                         .frame(maxWidth: .infinity)
                         .frame(height: 240)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

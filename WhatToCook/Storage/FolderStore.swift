@@ -153,7 +153,7 @@ actor FolderStore: RecipeStore {
     func saveIngredients(_ file: IngredientsFile) async throws -> IngredientsFile {
         try saveEntryFile(file, path: FolderLayout.ingredientsName) { memory, disk, date in
             var merged = EntryMerge.merge(memory, disk ?? IngredientsFile())
-            merged.ingredients = Self.pruned(merged.ingredients, now: date)
+            merged.ingredients = Self.pruned(merged.ingredients, now: date).inFileOrder()
             return merged
         }
     }
@@ -332,7 +332,7 @@ actor FolderStore: RecipeStore {
     nonisolated static func mergedIngredients(_ versions: [Data], now: Date) -> Data? {
         mergedVersions(versions) { (a: IngredientsFile, b: IngredientsFile) in EntryMerge.merge(a, b) } prune: { file in
             var file = file
-            file.ingredients = pruned(file.ingredients, now: now)
+            file.ingredients = pruned(file.ingredients, now: now).inFileOrder()
             return file
         }
     }

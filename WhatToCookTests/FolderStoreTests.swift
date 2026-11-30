@@ -397,7 +397,8 @@ struct FolderStoreTests {
         let mergedIngredients = try #require(FolderStore.mergedIngredients([try encoder.encode(mine), try encoder.encode(theirs)],
                                                                            now: Self.now))
         let file = try decoder.decode(IngredientsFile.self, from: mergedIngredients)
-        #expect(file.ingredients.map(\.id) == ["x", "y"]); #expect(file.ingredients[0].name == "X")
+        // File order: category (spice before other), then name.
+        #expect(file.ingredients.map(\.id) == ["y", "x"]); #expect(file.ingredients[1].name == "X")
     }
 
     // MARK: Conflicts through the resolver seam
@@ -500,6 +501,61 @@ struct FolderStoreTests {
             if seen.isSuperset(of: ["recipes/new.json", "pantry.json"]) { break }
         }
         #expect(seen == ["recipes/new.json", "pantry.json"])
+    }
+
+    /// Contract with `scripts/wtc.py`: `Fixtures/wtc-output` holds what `wtc.py add-recipe --create-ingredients` wrote
+    /// from `input.json` (nutrition, source, an unlinked line, a new ingredient). The app must read all of it, and no
+    /// file may be read-only.
+    @Test func readsWhatWtcPyWrote() async throws {
+        let folder = try fixtureCopy("wtc-output"), store = store(folder)
+        let snapshot = try await store.load()
+        #expect(snapshot.readOnly.isEmpty, "\(snapshot.readOnly)")
+        let recipe = try #require(snapshot.recipes["9b8c7d6e-1a2b-4c3d-8e4f-5a6b7c8d9e01"])
+        #expect(recipe.name == "Fırın mücver")
+        #expect(recipe.type == .main)
+        #expect(recipe.servings == 4 && recipe.minutes == 45)
+        #expect(recipe.nutrition?.kcal == 210.5 && recipe.nutrition?.fat == 11.5)
+        #expect(recipe.source?.kind == .book && recipe.source?.text == "Kitap, s. 84")
+        #expect(recipe.lines.count == 3)
+        #expect(recipe.lines[2].ingredientId == nil)
+        // Milliseconds in the stamps (wtc.py writes them) decode to a real date.
+        #expect(recipe.created > Date(timeIntervalSince1970: 1_700_000_000))
+        let kabak = try #require(snapshot.ingredients.ingredients.first { $0.name == "Kabak" })
+        #expect(kabak.category == .vegetable)
+        #expect(recipe.lines[1].ingredientId == kabak.id)
+        #expect(snapshot.ingredients.ingredients.count == 5)
+        // And the app can write them back.
+        _ = try await store.saveIngredients(snapshot.ingredients)
+        try await store.saveRecipe(recipe)
+    }
+
+    /// A photo written into `images/` (by this Mac, by another device through iCloud, or late) is reported by its path.
+    @Test(.timeLimit(.minutes(1))) func changesReportAPhoto() async throws {
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        let stream = store.changes()
+        try await Task.sleep(for: .milliseconds(200))
+        _ = try await store.saveImage(Data([1, 2, 3]), recipeId: "r1")
+        var seen: Set<String> = []
+        for await path in stream {
+            seen.insert(path)
+            if seen.contains("images/r1.jpg") { break }
+        }
+        #expect(seen.contains("images/r1.jpg"))
+    }
+
+    @Test func ingredientsAreWrittenInAStableOrder() async throws {
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        let loaded = try await store.load().ingredients
+        let file = folder.appending(path: "ingredients.json")
+        _ = try await store.saveIngredients(loaded)
+        let first = try Data(contentsOf: file)
+        var shuffled = loaded
+        shuffled.ingredients.reverse()
+        _ = try await store.saveIngredients(shuffled)
+        let second = try Data(contentsOf: file)
+        #expect(first == second)
+        let decoded = try ModelCoding.decoder().decode(IngredientsFile.self, from: second)
+        #expect(decoded.ingredients.map(\.id) == [Self.mercimek, Self.bulgur, Self.maydanoz, Self.tazeSogan])
     }
 
     static func png(width: Int, height: Int) throws -> Data {

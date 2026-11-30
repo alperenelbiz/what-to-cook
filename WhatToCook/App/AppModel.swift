@@ -11,6 +11,9 @@ final class AppModel {
     private(set) var recipes: [String: Recipe] = [:]
     /// Files this run must not write, by path relative to the folder, with the Turkish reason.
     private(set) var readOnly: [String: String] = [:]
+    /// Per recipe id, a number that grows whenever its photo file changed on disk or was replaced by a save: a view
+    /// that loads the photo includes it in what triggers a new load (the file name stays `<id>.jpg`).
+    private(set) var imageVersions: [String: Int] = [:]
     /// The last thing the user must be told. The view clears it.
     var message: String?
 
@@ -24,6 +27,15 @@ final class AppModel {
     init(store: RecipeStore, now: @escaping () -> Date = Date.init) {
         self.store = store
         self.now = now
+    }
+
+    func imageVersion(_ recipeId: String) -> Int { imageVersions[recipeId, default: 0] }
+
+    /// A change in the folder at `path` (relative): a photo `images/<id>.jpg` bumps that recipe's version.
+    func noteImageChanged(path: String) {
+        let prefix = FolderLayout.imagesFolder + "/", suffix = ".jpg"
+        guard path.hasPrefix(prefix), path.hasSuffix(suffix), path.count > prefix.count + suffix.count else { return }
+        imageVersions[String(path.dropFirst(prefix.count).dropLast(suffix.count)), default: 0] += 1
     }
 
     /// Where a recipe's photo file is (it may not exist: the view shows a placeholder then).
@@ -44,8 +56,25 @@ final class AppModel {
             await previous?.value
             return await work()
         }
-        tail = Task { _ = await task.value }
+        let mine = Task { _ = await task.value }
+        tail = mine
+        queued += 1
+        defer { queued -= 1 }
         return await task.value
+    }
+
+    /// Jobs on the serial path that have not ended.
+    @ObservationIgnored private var queued = 0
+
+    /// True while a save, load or delete is queued or running.
+    var hasPendingWork: Bool { queued > 0 }
+
+    /// Returns when every job queued so far (and any queued while waiting) has ended. The Mac calls it before it quits.
+    func flush() async {
+        while let last = tail {
+            await last.value
+            if tail == last { return }
+        }
     }
 
     private func fail(_ error: Error) {
@@ -109,7 +138,8 @@ final class AppModel {
     /// Reloads on every change in the folder; a burst of events costs one reload.
     func watch() async {
         var scheduled = false
-        for await _ in store.changes() {
+        for await path in store.changes() {
+            noteImageChanged(path: path)
             if scheduled { continue }
             scheduled = true
             Task {
@@ -206,7 +236,7 @@ final class AppModel {
                                  stamp: Date? = nil) async -> Bool {
         await serial {
             var file = self.ingredientsFileInfo
-            file.ingredients = Array(self.ingredients.values)
+            file.ingredients = Array(self.ingredients.values).inFileOrder()
             do {
                 self.mergeIngredients(try await self.store.saveIngredients(file))
                 return true
@@ -230,7 +260,8 @@ final class AppModel {
     func save(_ recipe: Recipe, photo: Data?) async -> Bool {
         guard !isBlocked(FolderLayout.recipePath(recipe.id)) else { return false }
         var recipe = recipe
-        recipe.updated = now()
+        // Never earlier than the recipe it replaces: a file written by a faster clock must not win over this edit.
+        recipe.updated = stamp(after: recipes[recipe.id]?.updated)
         // A save without a photo keeps the one memory already has (an earlier save may have just stored it).
         if recipe.image == nil, photo == nil, let kept = recipes[recipe.id]?.image { recipe.image = kept }
         recipes[recipe.id] = recipe
@@ -243,6 +274,7 @@ final class AppModel {
             do {
                 if let photo {
                     recipe.image = try await self.store.saveImage(photo, recipeId: recipe.id)
+                    self.imageVersions[recipe.id, default: 0] += 1
                     // Memory was set before queueing; only the photo name is new (unless the recipe is gone meanwhile).
                     if self.recipes[recipe.id] != nil { self.recipes[recipe.id]?.image = recipe.image }
                 }

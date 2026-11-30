@@ -31,7 +31,9 @@ nonisolated enum ICloudFiles {
     /// Whether iCloud keeps the file under its real name with no content on this device (a "dataless" file: its
     /// downloading status is not downloaded). A coordinated read of such a file waits for the download, with no end
     /// when there is no connection, so it is treated as a placeholder. Any error, or a file that is not ubiquitous, is
-    /// false. The Mac's iCloud Drive downloads by itself: there it is always false, with no lookup.
+    /// false. On the Mac this is always false, with no lookup, and that is a known gap: with "Optimize Mac Storage"
+    /// the Mac evicts files too and they exist there as dataless files, so a coordinated read of one may block while
+    /// it downloads (and for as long as there is no connection). The Mac path accepts that wait; it does not check.
     @Sendable static func isCloudOnly(_ url: URL) -> Bool {
         #if os(iOS)
         guard let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),

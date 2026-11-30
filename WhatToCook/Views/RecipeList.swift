@@ -56,7 +56,8 @@ struct RecipeList: View {
                         ForEach(entry.1) { recipe in
                             RecipeRow(recipe: recipe,
                                       readiness: Readiness.of(recipe, ingredients: model.ingredients, pantry: model.pantry),
-                                      imageURL: recipe.image.map { model.imageURL($0) })
+                                      imageURL: recipe.image.map { model.imageURL($0) },
+                                      imageVersion: model.imageVersion(recipe.id))
                                 .tag(recipe.id)
                         }
                     } header: {

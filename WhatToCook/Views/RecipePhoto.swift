@@ -6,6 +6,8 @@ struct RecipePhoto: View {
     let url: URL?
     /// Longest edge in pixels the picture is decoded at.
     let maxPixels: Int
+    /// `AppModel.imageVersion`: the picture is loaded again when it changes (the file name stays the same).
+    var version = 0
     @State private var picture: Image?
 
     var body: some View {
@@ -17,11 +19,13 @@ struct RecipePhoto: View {
                 Image(systemName: "fork.knife").foregroundStyle(.secondary)
             }
         }
-        .task(id: url) {
+        .task(id: Key(url: url, version: version)) {
             picture = nil
             picture = await Self.load(url, maxPixels: maxPixels)
         }
     }
+
+    private struct Key: Hashable { let url: URL?; let version: Int }
 
     private nonisolated static func load(_ url: URL?, maxPixels: Int) async -> Image? {
         guard let url else { return nil }
