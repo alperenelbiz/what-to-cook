@@ -11,6 +11,8 @@ actor FakeStore: RecipeStore {
     var deletedRecipes: [String] = []
     var images: [String: Data] = [:]
     var failSaves = false
+    /// The next ingredients save fails, later ones succeed.
+    var failOnce = false
     /// "pantry" or "recipe": the next such save waits until `release()`.
     var holdNext: String?
     var held: [CheckedContinuation<Void, Never>] = []
@@ -20,6 +22,7 @@ actor FakeStore: RecipeStore {
 
     struct Failure: LocalizedError { var errorDescription: String? { "disk dolu" } }
 
+    func setFailOnce() { failOnce = true }
     func setFailSaves(_ value: Bool) { failSaves = value }
 
     func load() async throws -> StoreSnapshot {
@@ -39,6 +42,8 @@ actor FakeStore: RecipeStore {
     }
 
     func saveIngredients(_ file: IngredientsFile) async throws -> IngredientsFile {
+        await holdIfAsked("ingredients")
+        if failOnce { failOnce = false; throw Failure() }
         if failSaves { throw Failure() }
         ingredientSaves.append(file); snapshot.ingredients = file; return file
     }
@@ -231,6 +236,38 @@ struct AppModelTests {
         #expect(added == nil)
         #expect(model.ingredients.isEmpty)
         #expect(model.message?.hasPrefix("Değişiklik kaydedilemedi: ") == true)
+    }
+
+    @Test func queuedSaveKeepsPhotoOfEarlierSave() async {
+        let (model, store) = await model(StoreSnapshot())
+        await store.hold("recipe")
+        let first = Task { await model.save(recipe("r"), photo: Data([1, 2, 3])) }
+        await waitUntil { await store.heldCount == 1 }
+        // The second save carries no photo: the form was opened before the first save finished.
+        let second = Task { await model.save(recipe("r"), photo: nil) }
+        await waitUntil { model.recipes["r"]?.updated == Self.now }
+        await store.release()
+        await first.value; await second.value
+        #expect(await store.recipeSaves.count == 2)
+        #expect(await store.snapshot.recipes["r"]?.image == "r.jpg")
+        #expect(model.recipes["r"]?.image == "r.jpg")
+    }
+
+    @Test func failedAddIsNotWrittenByQueuedIngredientSave() async {
+        let (model, store) = await model(StoreSnapshot(ingredients: IngredientsFile(ingredients: [ingredient("b", "Maydanoz")])))
+        await store.hold("ingredients")
+        await store.setFailOnce()
+        let add = Task { await model.addIngredient(name: "Dereotu", category: .vegetable) }
+        await waitUntil { await store.heldCount == 1 }
+        let update = Task { await model.updateIngredient(ingredient("b", "Maydanoz demeti")) }
+        await waitUntil { model.ingredients["b"]?.name == "Maydanoz demeti" }
+        await store.release()
+        let added = await add.value
+        await update.value
+        #expect(added == nil)
+        let last = await store.ingredientSaves.last
+        #expect(last?.ingredients.map(\.name) == ["Maydanoz demeti"])
+        #expect(model.ingredients.values.map(\.name) == ["Maydanoz demeti"])
     }
 
     @Test func deleteRecipeRemovesIt() async {

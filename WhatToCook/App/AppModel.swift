@@ -154,11 +154,8 @@ final class AppModel {
         }
         let ingredient = Ingredient(id: UUID().uuidString.lowercased(), name: trimmed, category: category, changed: now())
         ingredients[ingredient.id] = ingredient
-        guard await saveIngredients() else {
-            // Never saved: the caller must not hold an id that does not exist.
-            ingredients[ingredient.id] = nil
-            return nil
-        }
+        // A failed save drops the entry inside the job, before a queued save can write it.
+        guard await saveIngredients(rollback: ingredient.id) else { return nil }
         return ingredient
     }
 
@@ -183,7 +180,7 @@ final class AppModel {
     }
 
     @discardableResult
-    private func saveIngredients() async -> Bool {
+    private func saveIngredients(rollback: String? = nil) async -> Bool {
         await serial {
             var file = self.ingredientsFileInfo
             file.ingredients = Array(self.ingredients.values)
@@ -191,6 +188,8 @@ final class AppModel {
                 self.mergeIngredients(try await self.store.saveIngredients(file))
                 return true
             } catch {
+                // Never saved: the caller must not hold an id that does not exist.
+                if let rollback { self.ingredients[rollback] = nil }
                 await self.reload()
                 self.fail(error)
                 return false
@@ -205,11 +204,15 @@ final class AppModel {
         guard !isBlocked(FolderLayout.recipePath(recipe.id)) else { return }
         var recipe = recipe
         recipe.updated = now()
+        // A save without a photo keeps the one memory already has (an earlier save may have just stored it).
+        if recipe.image == nil, photo == nil, let kept = recipes[recipe.id]?.image { recipe.image = kept }
         recipes[recipe.id] = recipe
         let toSave = recipe
         beginRecipeJob(recipe.id)
         await serial {
             var recipe = toSave
+            // An earlier queued save may have stored a photo this one does not know about: keep it.
+            if recipe.image == nil, let kept = self.recipes[recipe.id]?.image { recipe.image = kept }
             do {
                 if let photo {
                     recipe.image = try await self.store.saveImage(photo, recipeId: recipe.id)
