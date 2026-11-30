@@ -79,7 +79,15 @@ struct PhoneRootView: View {
         }
         #if DEBUG
         .task {
-            if LaunchOptions(arguments: CommandLine.arguments).openForm { form = RecipeFormTarget(recipe: nil) }
+            let options = LaunchOptions(arguments: CommandLine.arguments)
+            if options.openForm && !options.formDemo { form = RecipeFormTarget(recipe: nil) }
+        }
+        .task(id: session.model?.ingredients.count) {
+            // The demo form links a sample line, so it waits until the ingredients are loaded.
+            let options = LaunchOptions(arguments: CommandLine.arguments)
+            if options.openForm, options.formDemo, form == nil, session.model?.ingredients.isEmpty == false {
+                form = RecipeFormTarget(recipe: nil, demo: true)
+            }
         }
         #endif
     }

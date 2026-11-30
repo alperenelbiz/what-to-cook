@@ -8,21 +8,34 @@ struct FolderSheet: View {
     @State private var working = false
     @State private var failure: String?
 
+    private static var isPhone: Bool {
+        #if os(iOS)
+        true
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         let setup = session.setup
         let firstRun = session.needsFolder
         VStack(alignment: .leading, spacing: 12) {
             Text("Tarifleri nerede tutalım?")
                 .font(.title2.weight(.semibold))
+            #if os(iOS)
+            Text("Tarifleri iCloud Drive'daki “What to Cook” klasöründe tut. Klasörü bir kez seçmen yeter.")
+                .foregroundStyle(.secondary)
+            #else
             Text("Tarifler birkaç küçük dosyadır; iCloud Drive'da diğer cihazlarına da ulaşır.")
                 .foregroundStyle(.secondary)
+            #endif
             if firstRun, let lost = setup.lost {
                 Text(lost.sentence)
                     .accessibilityIdentifier("folder-lost")
             }
             if !setup.canChoose {
                 Text("Bu çalıştırma tarifleri sabit bir klasörde tutuyor.").foregroundStyle(.secondary)
-            } else if !setup.showsICloudButton {
+            } else if !Self.isPhone, !setup.showsICloudButton {
                 Text("Bu Mac'te iCloud Drive yok.").foregroundStyle(.secondary)
             }
             if !firstRun, let folder = session.folder {
@@ -40,8 +53,12 @@ struct FolderSheet: View {
             }
             HStack {
                 if !firstRun {
+                    #if os(iOS)
+                    Button("Vazgeç") { session.showsFolderSheet = false }
+                    #else
                     Button("Vazgeç") { session.showsFolderSheet = false }
                         .keyboardShortcut(.cancelAction)
+                    #endif
                 }
                 Spacer()
                 Button("Klasör seç…") { choosing = true }
@@ -50,15 +67,23 @@ struct FolderSheet: View {
                     Button("iCloud Drive'ı kullan") { run { try await session.useICloudDrive() } }
                         .buttonStyle(.glassProminent)
                         .tint(Palette.pulbiberFill)
+                        #if os(macOS)
                         .keyboardShortcut(.defaultAction)
+                        #endif
                         .disabled(working)
                 }
             }
             .padding(.top, 8)
         }
+        #if os(macOS)
         .fixedSize(horizontal: false, vertical: true)
         .padding(24)
         .frame(width: 460)
+        #else
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .presentationDetents([.large])
+        #endif
         .interactiveDismissDisabled(firstRun)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
             switch result {

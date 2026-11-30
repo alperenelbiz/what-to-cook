@@ -1,4 +1,7 @@
 import ImageIO
+#if os(iOS)
+import PhotosUI
+#endif
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -36,6 +39,11 @@ struct RecipeForm: View {
     @State private var photoPreview: Image?
     @State private var error: String?
     @State private var importsPhoto = false
+    #if os(iOS)
+    @State private var picksLibraryPhoto = false
+    @State private var takesPhoto = false
+    @State private var pickedItem: PhotosPickerItem?
+    #endif
     @State private var saving = false
     @State private var activeLine: UUID?
     @FocusState private var focusedLine: UUID?
@@ -157,7 +165,9 @@ struct RecipeForm: View {
                         .labelsHidden().multilineTextAlignment(.leading).lineLimit(1...6)
                 }
             }
+            #if os(macOS)
             .formStyle(.grouped)
+            #endif
             .onAppear {
                 #if DEBUG
                 if demo { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { proxy.scrollTo("lines-section", anchor: .top) } }
@@ -167,16 +177,29 @@ struct RecipeForm: View {
             .navigationTitle(recipe == nil ? "Yeni tarif" : "Tarifi düzenle")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
+                    #if os(iOS)
+                    Button("Vazgeç", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+                    #else
                     Button("Vazgeç") { dismiss() }
+                    #endif
                 }
                 ToolbarItem(placement: .confirmationAction) {
+                    #if os(iOS)
+                    Button("Kaydet", systemImage: "checkmark", action: save)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.glassProminent)
+                        .tint(Palette.pulbiberFill)
+                        .disabled(!canSave)
+                    #else
                     Button("Kaydet", action: save)
                         .buttonStyle(.glassProminent)
                         .tint(Palette.pulbiberFill)
                         .disabled(!canSave)
+                    #endif
                 }
             }
         }
+        #if os(macOS)
         // Smaller than the window's minimum (1000 x 560), so the sheet never overflows it.
         .frame(minWidth: 560, idealWidth: 600, minHeight: 420, idealHeight: 520)
         .fileImporter(isPresented: $importsPhoto, allowedContentTypes: [.image]) { result in
@@ -185,14 +208,26 @@ struct RecipeForm: View {
             Task {
                 let loaded = await Self.scaledPhoto(at: url)
                 if scoped { url.stopAccessingSecurityScopedResource() }
-                if let loaded {
-                    photo = loaded.jpeg
-                    photoPreview = loaded.preview
-                } else {
-                    error = "Fotoğraf okunamadı"
-                }
+                use(loaded)
             }
         }
+        #else
+        .photosPicker(isPresented: $picksLibraryPhoto, selection: $pickedItem, matching: .images)
+        .onChange(of: pickedItem) { _, item in
+            guard let item else { return }
+            pickedItem = nil
+            Task {
+                let data = try? await item.loadTransferable(type: Data.self)
+                use(await Self.scaledPhoto(data: data))
+            }
+        }
+        .fullScreenCover(isPresented: $takesPhoto) {
+            CameraPicker { data in
+                Task { use(await Self.scaledPhoto(data: data)) }
+            }
+            .ignoresSafeArea()
+        }
+        #endif
         .onChange(of: focusedLine) { _, new in if let new { activeLine = new } }
     }
 
@@ -200,7 +235,7 @@ struct RecipeForm: View {
 
     private var photoSection: some View {
         Section {
-            Button { importsPhoto = true } label: {
+            photoControl {
                 ZStack {
                     if let photoPreview {
                         photoPreview.resizable().scaledToFill()
@@ -220,15 +255,53 @@ struct RecipeForm: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .contentShape(Rectangle())
             }
+        }
+    }
+
+    /// The photo area. Mac: a button that opens the file importer. iPhone: a menu with the camera (only when the
+    /// device has one), the library, and removing the photo.
+    @ViewBuilder private func photoControl<Content: View>(@ViewBuilder _ label: () -> Content) -> some View {
+        let hasPhoto = photo != nil || recipe?.image != nil
+        let title = hasPhoto ? "Fotoğrafı değiştir" : "Fotoğraf ekle"
+        #if os(macOS)
+        Button { importsPhoto = true } label: { label() }
             .buttonStyle(.plain)
-            .accessibilityLabel(photo != nil || recipe?.image != nil ? "Fotoğrafı değiştir" : "Fotoğraf ekle")
+            .accessibilityLabel(title)
             .accessibilityIdentifier("recipe-photo")
+        #else
+        Menu {
+            if CameraPicker.isAvailable {
+                Button("Fotoğraf çek", systemImage: "camera") { takesPhoto = true }
+            }
+            Button("Fotoğraf seç", systemImage: "photo.on.rectangle") { picksLibraryPhoto = true }
+            if photo != nil {
+                Button("Fotoğrafı kaldır", systemImage: "trash", role: .destructive) {
+                    photo = nil
+                    photoPreview = nil
+                }
+            }
+        } label: { label() }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityIdentifier("recipe-photo")
+        #endif
+    }
+
+    /// Takes over a scaled photo, or says it could not be read.
+    private func use(_ loaded: (jpeg: Data, preview: Image)?) {
+        if let loaded {
+            photo = loaded.jpeg
+            photoPreview = loaded.preview
+        } else {
+            error = "Fotoğraf okunamadı"
         }
     }
 
     private var linesSection: some View {
-        Section("Malzemeler") {
+        Section {
+            #if os(macOS)
             Color.clear.frame(height: 0).id("lines-section")
+            #endif
             ForEach($lines) { $line in
                 let index = lines.firstIndex(where: { $0.id == line.id }) ?? 0
                 LineEditor(line: $line, index: index, model: model, isActive: activeLine == line.id,
@@ -243,6 +316,11 @@ struct RecipeForm: View {
                 focusedLine = line.id
             }
             .foregroundStyle(Palette.pulbiber)
+        } header: {
+            Text("Malzemeler")
+                #if os(iOS)
+                .id("lines-section")   // the phone has no spacer row: a row would show as a gap
+                #endif
         }
     }
 
@@ -260,11 +338,23 @@ struct RecipeForm: View {
                         .multilineTextAlignment(.leading)
                         .accessibilityIdentifier("step-\(index)")
                         .focused($focusedStep, equals: step.id)
+                    #if os(iOS)
+                    // Three icon buttons do not fit beside the text on a phone: one menu holds them.
+                    Menu("Adım işlemleri", systemImage: "ellipsis.circle") {
+                        Button("Yukarı taşı", systemImage: "chevron.up") { move(step.id, by: -1) }
+                            .disabled(index == 0)
+                        Button("Aşağı taşı", systemImage: "chevron.down") { move(step.id, by: 1) }
+                            .disabled(index == steps.count - 1)
+                        Button("Adımı sil", systemImage: "trash", role: .destructive) { steps.removeAll { $0.id == step.id } }
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    #else
                     Button("Yukarı taşı", systemImage: "chevron.up") { move(step.id, by: -1) }
                         .disabled(index == 0)
                     Button("Aşağı taşı", systemImage: "chevron.down") { move(step.id, by: 1) }
                         .disabled(index == steps.count - 1)
                     Button("Adımı sil", systemImage: "minus.circle") { steps.removeAll { $0.id == step.id } }
+                    #endif
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
@@ -355,8 +445,12 @@ struct RecipeForm: View {
 
     /// Reads and scales the picked photo off the main actor; the preview is decoded once, from the scaled JPEG.
     private nonisolated static func scaledPhoto(at url: URL) async -> (jpeg: Data, preview: Image)? {
+        await scaledPhoto(data: try? Data(contentsOf: url))
+    }
+
+    private nonisolated static func scaledPhoto(data: Data?) async -> (jpeg: Data, preview: Image)? {
         await Task.detached(priority: .userInitiated) { () -> (Data, Image)? in
-            guard let data = try? Data(contentsOf: url), let jpeg = try? PhotoScaler.jpeg(from: data),
+            guard let data, let jpeg = try? PhotoScaler.jpeg(from: data),
                   let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
                   let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                       kCGImageSourceCreateThumbnailFromImageAlways: true,

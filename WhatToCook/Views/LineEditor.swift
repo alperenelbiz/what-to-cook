@@ -91,7 +91,9 @@ struct LineEditor: View {
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
+                #if os(macOS)
                 .help("Bağlantıyı kaldır")
+                #endif
         }
     }
 
