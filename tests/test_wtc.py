@@ -331,3 +331,78 @@ def test_lost_write_every_time_gives_up(folder, tmp_path, monkeypatch):
     src = write_recipe(tmp_path, [{"text": "tuz", "ingredient": "Tuz", "category": "spice"}])
     assert run(folder, "add-recipe", str(src), "--create-ingredients") == 1
     assert list((folder / "recipes").glob("*.json")).__len__() == 2
+
+
+# --- set-photo ---------------------------------------------------------------------------------
+
+KOFTE = "7a6f0c2e-5d1b-4e8a-b3c4-2a1b0c9d8e02"
+
+
+def _bmp(path, width=40, height=30, rgb=(200, 90, 20)):
+    """A tiny 24-bit BMP made with the standard library, so the test needs no system image."""
+    import struct
+    row = bytes(rgb[::-1]) * width
+    row += b"\0" * ((4 - len(row) % 4) % 4)
+    pixels = row * height
+    header = struct.pack("<2sIHHI", b"BM", 54 + len(pixels), 0, 0, 54)
+    info = struct.pack("<IiiHHIIiiII", 40, width, height, 1, 24, 0, len(pixels), 2835, 2835, 0, 0)
+    path.write_bytes(header + info + pixels)
+    return path
+
+
+def _give_photo(folder, recipe_id, data=b"old-photo"):
+    """Gives a fixture recipe a photo, as add-recipe --photo would have."""
+    path = folder / "recipes" / f"{recipe_id}.json"
+    recipe = json.loads(path.read_text(encoding="utf-8"))
+    recipe["image"] = f"{recipe_id}.jpg"
+    path.write_text(json.dumps(recipe, ensure_ascii=False), encoding="utf-8")
+    (folder / "images").mkdir(exist_ok=True)
+    (folder / "images" / f"{recipe_id}.jpg").write_bytes(data)
+
+
+def test_set_photo_replaces_and_keeps_a_backup(folder, tmp_path, capsys):
+    _give_photo(folder, KOFTE)
+    recipe_before = (folder / "recipes" / f"{KOFTE}.json").read_bytes()
+    assert run(folder, "set-photo", KOFTE, str(_bmp(tmp_path / "new.bmp"))) == 0
+    new = (folder / "images" / f"{KOFTE}.jpg").read_bytes()
+    assert new != b"old-photo" and new[:3] == b"\xff\xd8\xff"  # a JPEG
+    backups = list((folder / "images").glob(f"{KOFTE}.previous-*.jpg"))
+    assert len(backups) == 1 and backups[0].read_bytes() == b"old-photo"
+    assert (folder / "recipes" / f"{KOFTE}.json").read_bytes() == recipe_before
+    assert _leftovers(folder) == []
+
+
+def test_set_photo_refuses_unknown_recipe(folder, tmp_path, capsys):
+    assert run(folder, "set-photo", "no-such-id", str(_bmp(tmp_path / "new.bmp"))) == 1
+    assert "no recipe" in capsys.readouterr().out
+
+
+def test_set_photo_refuses_recipe_without_photo(folder, tmp_path, capsys):
+    assert run(folder, "set-photo", KOFTE, str(_bmp(tmp_path / "new.bmp"))) == 1
+    assert "has no photo" in capsys.readouterr().out
+    assert not (folder / "images" / f"{KOFTE}.jpg").exists()
+
+
+def test_set_photo_refuses_a_photo_named_for_another_recipe(folder, tmp_path, capsys):
+    _give_photo(folder, KOFTE)
+    path = folder / "recipes" / f"{KOFTE}.json"
+    recipe = json.loads(path.read_text(encoding="utf-8"))
+    recipe["image"] = "shared.jpg"
+    path.write_text(json.dumps(recipe, ensure_ascii=False), encoding="utf-8")
+    assert run(folder, "set-photo", KOFTE, str(_bmp(tmp_path / "new.bmp"))) == 1
+    assert (folder / "images" / f"{KOFTE}.jpg").read_bytes() == b"old-photo"
+
+
+def test_set_photo_refuses_newer_recipe_file(folder, tmp_path, capsys):
+    _give_photo(folder, KOFTE)
+    path = folder / "recipes" / f"{KOFTE}.json"
+    recipe = json.loads(path.read_text(encoding="utf-8"))
+    recipe["version"] = 2
+    path.write_text(json.dumps(recipe, ensure_ascii=False), encoding="utf-8")
+    assert run(folder, "set-photo", KOFTE, str(_bmp(tmp_path / "new.bmp"))) == 1
+    assert (folder / "images" / f"{KOFTE}.jpg").read_bytes() == b"old-photo"
+
+
+def test_set_photo_refuses_path_like_id(folder, tmp_path, capsys):
+    assert run(folder, "set-photo", "../x", str(_bmp(tmp_path / "new.bmp"))) == 1
+    assert _leftovers(folder) == []

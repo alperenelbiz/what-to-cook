@@ -2,11 +2,13 @@
 """wtc.py: the only way Claude Code adds recipes to the What to Cook folder.
 
 Standard library only. It never edits or removes an existing entry or recipe, and never touches
-pantry.json or shopping.json. Every write is atomic (temp file, then rename).
+pantry.json or shopping.json. Every write is atomic (temp file, then rename). The one exception is
+set-photo, which replaces a recipe's own photo file after keeping the old one beside it.
 
     uv run scripts/wtc.py [--folder PATH] ingredients
     uv run scripts/wtc.py [--folder PATH] validate RECIPE.json
     uv run scripts/wtc.py [--folder PATH] add-recipe RECIPE.json [--photo PATH] [--create-ingredients]
+    uv run scripts/wtc.py [--folder PATH] set-photo RECIPE_ID PHOTO
 """
 
 from __future__ import annotations
@@ -394,6 +396,42 @@ def cmd_add_recipe(folder: Path, path: str, photo: str | None, create: bool) -> 
     return 0
 
 
+def cmd_set_photo(folder: Path, recipe_id: str, photo: str) -> int:
+    """Replaces the photo of an existing recipe. The one write wtc.py makes over an existing file:
+    only `images/<id>.jpg`, only when the recipe already names that file, after keeping the old one
+    as `images/<id>.previous-<yyyyMMdd-HHmmss>.jpg`. The recipe file itself is never written."""
+    if not _plain_name(recipe_id):
+        raise WtcError(f"set-photo: '{recipe_id}' is not a recipe id")
+    recipe_path = folder / "recipes" / f"{recipe_id}.json"
+    if not recipe_path.is_file():
+        raise WtcError(f"set-photo: no recipe with id {recipe_id}")
+    try:
+        recipe = _loads(recipe_path.read_text(encoding="utf-8"))
+    except (ValueError, WtcError) as error:
+        raise WtcError(f"set-photo: recipes/{recipe_id}.json is not readable") from error
+    if not isinstance(recipe, dict) or recipe.get("version") != FILE_VERSION:
+        raise WtcError(f"set-photo: recipes/{recipe_id}.json is not version {FILE_VERSION}; the app keeps it read-only")
+    name = f"{recipe_id}.jpg"
+    if "image" not in recipe:
+        raise WtcError(f"set-photo: the recipe has no photo; add one in the app (Düzenle)")
+    if recipe["image"] != name:
+        raise WtcError(f"set-photo: the recipe's photo is '{recipe['image']}', not {name}; change it in the app")
+
+    images = folder / "images"
+    target = images / name
+    with tempfile.TemporaryDirectory() as work:
+        scaled = _scale_photo(Path(photo), Path(work))
+        data = scaled.read_bytes()
+        images.mkdir(exist_ok=True)
+        if target.exists():
+            stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+            backup = images / f"{recipe_id}.previous-{stamp}.jpg"
+            _create_noclobber(backup, target.read_bytes(), f"images/{backup.name}")
+        _atomic_write(target, data)
+    print(f"images/{name}")
+    return 0
+
+
 # --- entry point -----------------------------------------------------------------------------
 
 
@@ -408,6 +446,9 @@ def main(argv: list[str] | None = None) -> int:
     p_add.add_argument("recipe")
     p_add.add_argument("--photo")
     p_add.add_argument("--create-ingredients", action="store_true")
+    p_set = sub.add_parser("set-photo", help="replace an existing recipe's photo (the old one is kept)")
+    p_set.add_argument("recipe_id")
+    p_set.add_argument("photo")
     args = parser.parse_args(argv)
 
     try:
@@ -416,6 +457,8 @@ def main(argv: list[str] | None = None) -> int:
         folder = resolve_folder(args.folder, os.environ)
         if args.command == "ingredients":
             return cmd_ingredients(folder)
+        if args.command == "set-photo":
+            return cmd_set_photo(folder, args.recipe_id, args.photo)
         return cmd_add_recipe(folder, args.recipe, args.photo, args.create_ingredients)
     except WtcError as error:
         for problem in error.problems:
