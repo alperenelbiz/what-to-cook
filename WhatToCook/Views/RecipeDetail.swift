@@ -224,52 +224,62 @@ private struct StepView: View {
     }
 }
 
-/// Nutrition per serving as a packaging label: a heavy rule under the caption, four equal cells in a fixed
-/// order (kcal larger, in pul biber). Nil when the recipe has no nutrition.
+/// Nutrition per serving as a calm card (2026-11-30, "Sade kart"): no outline, a light fill, four cells
+/// in a fixed order separated by thin lines; kcal larger and in pul biber, the unit beside each number.
+/// Nil when the recipe has no nutrition.
 struct NutritionLabel: View {
-    let cells: [(value: String, unit: String)]
+    struct Cell { let value: String; let unit: String?; let name: String }
+    let cells: [Cell]
 
     init?(_ nutrition: Nutrition?) {
         guard let n = nutrition else { return nil }
-        let all: [(Double?, String)] = [(n.kcal, "kcal"), (n.protein, "g protein"), (n.carbs, "g karb."), (n.fat, "g yağ")]
-        guard all.contains(where: { $0.0 != nil }) else { return nil }
-        cells = all.map { value, unit in (value.flatMap(NumberText.whole) ?? "–", unit) }
+        guard [n.kcal, n.protein, n.carbs, n.fat].contains(where: { $0 != nil }) else { return nil }
+        let text = { (value: Double?) in value.flatMap(NumberText.whole) ?? "–" }
+        cells = [
+            Cell(value: text(n.kcal), unit: nil, name: "kcal"),
+            Cell(value: text(n.protein), unit: "g", name: "protein"),
+            Cell(value: text(n.carbs), unit: "g", name: "karb."),
+            Cell(value: text(n.fat), unit: "g", name: "yağ"),
+        ]
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Besin değeri").font(.system(size: 13, weight: .bold))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Besin değeri")
                 Spacer()
-                Text("1 porsiyon").font(.system(size: 12)).foregroundStyle(.secondary)
+                Text("1 porsiyon")
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 7)
-            .padding(.bottom, 6)
-            Rectangle().fill(.primary).frame(height: 4)
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
             HStack(spacing: 0) {
                 ForEach(Array(cells.enumerated()), id: \.offset) { index, cell in
-                    if index > 0 { Rectangle().fill(.separator).frame(width: 1) }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(cell.value)
-                            .font(.system(size: index == 0 ? 25 : 20, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(index == 0 ? Palette.pulbiber : Color.primary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                        Text(cell.unit).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                    if index > 0 {
+                        Rectangle().fill(.separator).frame(width: 1).padding(.trailing, 12)
                     }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 9)
-                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(alignment: .firstTextBaseline, spacing: 2) {
+                            Text(cell.value)
+                                .font(.system(size: index == 0 ? 24 : 21, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(index == 0 ? Palette.pulbiber : Color.primary)
+                            if let unit = cell.unit {
+                                Text(unit).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                            }
+                        }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        Text(cell.name).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity)
         }
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.85), lineWidth: 1.5))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Besin değeri, 1 porsiyon: " + cells.map { "\($0.value) \($0.unit)" }.joined(separator: ", "))
+        .accessibilityLabel("Besin değeri, 1 porsiyon: " + cells.map { "\($0.value) \($0.unit ?? "") \($0.name)" }.joined(separator: ", "))
     }
 }
