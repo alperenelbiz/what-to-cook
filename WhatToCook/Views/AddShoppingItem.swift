@@ -65,18 +65,21 @@ struct AddShoppingItem: View {
     private func addFree() {
         guard !trimmed.isEmpty else { return }
         Task {
+            model.message = nil
             if await model.addFree(trimmed) { dismiss() } else { fail() }
         }
     }
 
     private func pick(_ ingredient: Ingredient) {
         Task {
+            model.message = nil
             if await model.addToList(ingredientId: ingredient.id) { dismiss() } else { fail() }
         }
     }
 
-    /// The model's reason when it gave one (read-only file), else the usual cause. The banner behind the sheet would
-    /// repeat it, so it is cleared here.
+    /// The model's reason when this add gave one (read-only file; `message` is cleared before each add so an older
+    /// banner is never taken for it), else the usual cause. The banner behind the sheet would repeat it, so it is
+    /// cleared here.
     private func fail() {
         failure = model.message ?? "Eklenemedi. Zaten listede olabilir."
         model.message = nil

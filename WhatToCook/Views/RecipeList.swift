@@ -83,6 +83,7 @@ struct RecipeList: View {
                 Task { await model.addMissing(of: recipe.id) }
             }
             .tint(Palette.pulbiberFill)
+            .disabled(model.readOnly[FolderLayout.shoppingName] != nil)
         }
     }
 }

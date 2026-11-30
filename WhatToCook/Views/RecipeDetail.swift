@@ -89,7 +89,7 @@ struct RecipeDetail: View {
                 .controlSize(.large)
                 .disabled(reason != nil)
                 if let reason {
-                    Text("Liste değiştirilemez: \(reason)").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("Değişiklik yapılamadı: \(reason)").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
         case .onList:

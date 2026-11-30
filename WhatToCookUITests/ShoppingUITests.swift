@@ -23,6 +23,20 @@ final class ShoppingUITests: XCTestCase {
         app.outlines.staticTexts["Alışveriş"].firstMatch.click()
     }
 
+    /// A `shopping.json` of a newer version loads as empty and read-only: the page says so, ＋ is off.
+    func testReadOnlyListShowsReasonAndDisablesAdd() throws {
+        let (app, _) = try FixtureLaunch.start(self) { folder in
+            try #"{"version": 2, "items": []}"#.write(to: folder.appendingPathComponent("shopping.json"),
+                                                     atomically: true, encoding: .utf8)
+        }
+        openShopping(app)
+        XCTAssertTrue(app.staticTexts["Liste okunamadı"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Liste boş"].exists)
+        let add = app.buttons["Listeye ekle"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        XCTAssertFalse(add.isEnabled)
+    }
+
     func testListShowsGroupsAndBadge() throws {
         let (app, _) = try launch()
         openShopping(app)

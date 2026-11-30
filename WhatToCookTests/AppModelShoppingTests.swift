@@ -256,14 +256,17 @@ struct AppModelShoppingTests {
         #expect(saved?.items.first { $0.id == "b" }?.recipeIds == [])
     }
 
+    /// `FolderStore` loads a read-only `shopping.json` as an empty file, so the snapshot has no items here.
     @Test func readOnlyShoppingBlocksEdits() async {
         let reason = ReadOnlyReason.newerVersion
         let snapshot = StoreSnapshot(
             ingredients: IngredientsFile(ingredients: [ingredient("a", "Maydanoz"), ingredient("b", "Dereotu")]),
-            shopping: shopping([item("x", text: "Peçete"), item("b", ingredientId: "b", text: "Dereotu")]),
+            shopping: ShoppingFile(),
             recipes: ["r": recipe("r", uses: ["a"])],
             readOnly: [FolderLayout.shoppingName: reason])
         let (model, store) = await model(snapshot)
+        #expect(model.shopping.isEmpty)
+        #expect(model.readOnly[FolderLayout.shoppingName] == reason)
         #expect(await model.addMissing(of: "r") == false)
         #expect(model.message == "Değişiklik yapılamadı: \(reason)")
         model.message = nil
@@ -279,14 +282,73 @@ struct AppModelShoppingTests {
         model.message = nil
         await model.removeFromList("x")
         #expect(model.message == "Değişiklik yapılamadı: \(reason)")
-        #expect(model.shopping["x"]?.removed == false)
-        #expect(model.shopping["a"] == nil)
+        #expect(model.shopping.isEmpty)
         // A pantry toggle still works; the list it cannot write stays as it is.
         await model.setPresent("b", true)
         #expect(model.pantry["b"]?.present == true)
-        #expect(model.shopping["b"]?.removed == false)
+        #expect(model.shopping.isEmpty)
         #expect(await store.shoppingSaves.isEmpty)
         #expect(await store.pantrySaves.count == 1)
+    }
+
+    @Test func checkWithReadOnlyPantryBlocksLiveItemOnly() async {
+        let reason = ReadOnlyReason.newerVersion
+        let snapshot = StoreSnapshot(
+            ingredients: IngredientsFile(ingredients: [ingredient("a", "Maydanoz")]),
+            shopping: shopping([item("a", ingredientId: "a", text: "Maydanoz"), item("x", text: "Peçete")]),
+            readOnly: [FolderLayout.pantryName: reason])
+        let (model, store) = await model(snapshot)
+        await model.check("a")
+        #expect(model.message == "Değişiklik yapılamadı: \(reason)")
+        #expect(model.pendingUndo == nil)
+        #expect(model.shopping["a"]?.removed == false)
+        #expect(await store.shoppingSaves.isEmpty)
+        #expect(await store.pantrySaves.isEmpty)
+        // A free item touches no pantry, so it still goes through.
+        model.message = nil
+        await model.check("x")
+        #expect(model.message == nil)
+        #expect(model.pendingUndo?.itemId == "x")
+        #expect(model.shopping["x"]?.removed == true)
+        #expect(await store.shoppingSaves.count == 1)
+        #expect(await store.pantrySaves.isEmpty)
+    }
+
+    @Test func undoBlockedByReadOnlyKeepsTheBar() async {
+        let reason = ReadOnlyReason.newerVersion
+        let snapshot = StoreSnapshot(
+            ingredients: IngredientsFile(ingredients: [ingredient("a", "Maydanoz")]),
+            shopping: shopping([item("a", ingredientId: "a", text: "Maydanoz")]))
+        let (model, store) = await model(snapshot)
+        await model.check("a")
+        #expect(model.pendingUndo?.itemId == "a")
+        // The pantry turns read-only inside the window (a newer build wrote it).
+        var current = await store.snapshot
+        current.readOnly = [FolderLayout.pantryName: reason]
+        await store.setLoadOverride(current)
+        await model.load()
+        let pantrySaves = await store.pantrySaves.count
+        let shoppingSaves = await store.shoppingSaves.count
+        await model.undoCheck()
+        #expect(model.message == "Değişiklik yapılamadı: \(reason)")
+        #expect(model.pendingUndo?.itemId == "a")
+        #expect(model.undoText == "Maydanoz artık kilerde")
+        #expect(model.shopping["a"]?.removed == true)
+        #expect(await store.pantrySaves.count == pantrySaves)
+        #expect(await store.shoppingSaves.count == shoppingSaves)
+    }
+
+    @Test func deleteRecipeWithReadOnlyShoppingWritesNoList() async {
+        let snapshot = StoreSnapshot(
+            ingredients: IngredientsFile(ingredients: [ingredient("a", "Maydanoz")]),
+            shopping: ShoppingFile(),
+            recipes: ["r": recipe("r", uses: ["a"])],
+            readOnly: [FolderLayout.shoppingName: ReadOnlyReason.newerVersion])
+        let (model, store) = await model(snapshot)
+        await model.deleteRecipe("r")
+        #expect(model.recipes["r"] == nil)
+        #expect(await store.deletedRecipes == ["r"])
+        #expect(await store.shoppingSaves.isEmpty)
     }
 
     @Test func freeItemCheckTouchesNoPantry() async {

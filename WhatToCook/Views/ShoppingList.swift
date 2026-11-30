@@ -52,13 +52,21 @@ struct ShoppingList: View {
         Button("Listeye ekle", systemImage: "plus") { addingFromHeader = true }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
+            .disabled(model.readOnly[FolderLayout.shoppingName] != nil)
             .sheet(isPresented: $addingFromHeader) { AddShoppingItem(model: model) }
     }
 
     @ViewBuilder private var content: some View {
         let groups = groups
         if groups.isEmpty {
-            if search.isEmpty {
+            if let reason = model.readOnly[FolderLayout.shoppingName] {
+                // A file the app cannot read loads as empty: say so instead of "Liste boş".
+                ContentUnavailableView {
+                    Label("Liste okunamadı", systemImage: "cart")
+                } description: {
+                    Text(reason)
+                }
+            } else if search.isEmpty {
                 ContentUnavailableView {
                     Label("Liste boş", systemImage: "cart")
                 } description: {
@@ -110,7 +118,7 @@ struct ShoppingList: View {
             }
             .buttonStyle(.plain)
             .allowsHitTesting(!checked)
-            .accessibilityLabel(checked ? "\(row.name), kilerde" : "\(row.name) işaretle")
+            .accessibilityLabel(checked ? "\(row.name), işaretlendi" : "\(row.name) işaretle")
             .accessibilityIdentifier("check-\(row.name)")
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.name).font(.system(size: 15))
@@ -146,6 +154,7 @@ struct ShoppingPage: View {
                     Button("Listeye ekle", systemImage: "plus") { adding = true }
                         .buttonStyle(.glassProminent)
                         .tint(Palette.pulbiberFill)
+                        .disabled(model.readOnly[FolderLayout.shoppingName] != nil)
                 }
             }
             .sheet(isPresented: $adding) { AddShoppingItem(model: model) }
