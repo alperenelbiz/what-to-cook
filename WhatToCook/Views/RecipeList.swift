@@ -15,6 +15,8 @@ struct RecipeList: View {
         guard !query.isEmpty else { return all }
         return all.filter { recipe in
             TurkishText.fold(recipe.name).contains(query)
+                // The source keeps a book recipe's original title ("…, s. 84 — Marry Me Chicken"), so it is searchable.
+                || TurkishText.fold(recipe.source?.text ?? "").contains(query)
                 || recipe.lines.contains { line in
                     TurkishText.fold(line.text).contains(query)
                         || line.ingredientId.flatMap { model.ingredients[$0] }
