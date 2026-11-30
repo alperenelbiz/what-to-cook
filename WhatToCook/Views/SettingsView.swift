@@ -39,11 +39,8 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("Klasör") {
-                    Text(session.folder?.path ?? "Henüz seçilmedi")
-                        .font(.footnote)
+                    Text(session.folder?.lastPathComponent ?? "Henüz seçilmedi")
                         .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                        .truncationMode(.middle)
                     Button("Klasör seç…") { session.showsFolderSheet = true }
                 }
                 Section {

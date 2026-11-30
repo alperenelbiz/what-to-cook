@@ -18,9 +18,10 @@ final class TabsTests: PhoneUITestCase {
         XCTAssertTrue(bar.buttons["Alışveriş"].exists)
         XCTAssertTrue(bar.buttons["Ara"].exists)
         let shopping = bar.buttons["Alışveriş"]
-        let badged = NSPredicate(format: "label CONTAINS '1' OR value CONTAINS '1'")
-        expectation(for: badged, evaluatedWith: shopping)
+        expectation(for: NSPredicate(format: "value MATCHES '1( .*)?'"), evaluatedWith: shopping)
         waitForExpectations(timeout: 10)
+        XCTAssertFalse((bar.buttons["Kiler"].value as? String ?? "").contains("1"))
+        XCTAssertFalse((bar.buttons["Tarifler"].value as? String ?? "").contains("1"))
         shot("tabs")
     }
 
@@ -33,6 +34,13 @@ final class TabsTests: PhoneUITestCase {
         field.typeText("maydanoz")
         XCTAssertTrue(app.staticTexts["Mercimek köftesi"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["Mercimek çorbası"].exists)
+        // The text stays in Ara: Tarifler still lists both recipes.
+        // The search key puts the keyboard away and keeps the text; then the tab bar is back.
+        app.keyboards.buttons["search"].tap()
+        app.buttons["Tarifler"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Mercimek çorbası"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Mercimek köftesi"].exists)
+        XCTAssertFalse(app.searchFields.firstMatch.exists)
         shot("search")
     }
 
@@ -52,6 +60,19 @@ final class TabsTests: PhoneUITestCase {
         app.buttons["settings"].tap()
         XCTAssertTrue(app.staticTexts["Klasör"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Klasör seç…"].exists)
+        XCTAssertTrue(app.staticTexts["Sürüm"].exists)
         shot("settings")
+    }
+
+    func testRecipeOpenInTariflerDoesNotLeakIntoAra() throws {
+        let app = launch()
+        XCTAssertTrue(app.staticTexts["Mercimek köftesi"].waitForExistence(timeout: 10))
+        app.staticTexts["Mercimek köftesi"].tap()
+        XCTAssertTrue(app.navigationBars.buttons.firstMatch.waitForExistence(timeout: 10))
+        app.tabBars.firstMatch.buttons["Ara"].tap()
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Ara"].exists)
+        XCTAssertTrue(app.staticTexts["Mercimek çorbası"].exists)
+        shot("ara-not-recipe")
     }
 }

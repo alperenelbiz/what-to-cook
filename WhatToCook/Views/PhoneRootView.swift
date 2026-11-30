@@ -6,9 +6,12 @@ import SwiftUI
 struct PhoneRootView: View {
     @Environment(AppSession.self) private var session
     @State private var tab: PhoneTab
+    /// The search tab's text: only Ara uses it.
     @State private var search = ""
     @State private var recipeType: RecipeType?
+    /// The recipe open in each tab's own stack.
     @State private var recipeID: String?
+    @State private var foundID: String?
     @State private var form: RecipeFormTarget?
     @State private var showsSettings = false
     @State private var showsNewIngredient = false
@@ -38,15 +41,16 @@ struct PhoneRootView: View {
                 NavigationStack { shopping(model) }
             }
             .badge(PhoneTabs.badge(.shopping, shopping: model?.shopping ?? [:]))
-            // The system draws it as the separate search button; its field is the TabView's `.searchable`.
+            // The system draws it as the separate search button; its field lives in this tab's own content.
             Tab("Ara", systemImage: "magnifyingglass", value: PhoneTab.search, role: .search) {
                 NavigationStack { found(model) }
+                    .searchable(text: $search, prompt: "Tarif veya malzeme ara")
+                    .searchPresentationToolbarBehavior(.avoidHidingContent)
             }
         }
         .tint(Palette.pulbiber)
-        // One field for every tab, as on the Mac: it filters the tab on show (the search tab's own field is this one).
-        .searchable(text: $search, prompt: searchPrompt)
-        .searchPresentationToolbarBehavior(.avoidHidingContent)
+        // Selecting the search tab opens its field (the field itself lives in that tab's stack).
+        .tabViewSearchActivation(.searchTabSelection)
         .bannered(model)
         .sheet(isPresented: $showsSettings) {
             SettingsView().environment(session)
@@ -66,18 +70,10 @@ struct PhoneRootView: View {
         #endif
     }
 
-    private var searchPrompt: String {
-        switch tab {
-        case .pantry: "Malzeme ara"
-        case .shopping: "Listede ara"
-        case .recipes, .search: "Tarif veya malzeme ara"
-        }
-    }
-
     // MARK: Tabs
 
     private func recipes(_ model: AppModel?) -> some View {
-        RecipeList(model: model, type: recipeType, search: search, selection: $recipeID) {
+        RecipeList(model: model, type: recipeType, search: "", selection: $recipeID) {
             form = RecipeFormTarget(recipe: nil)
         }
         .navigationTitle(recipeType?.title ?? "Tarifler")
@@ -113,24 +109,24 @@ struct PhoneRootView: View {
 
     @ViewBuilder private func pantry(_ model: AppModel?) -> some View {
         if let model {
-            PantryView(model: model, search: search, filter: pantryFilter, showsNewIngredient: $showsNewIngredient)
+            PantryView(model: model, search: "", filter: pantryFilter, showsNewIngredient: $showsNewIngredient)
                 .navigationTitle("Kiler")
         }
     }
 
     @ViewBuilder private func shopping(_ model: AppModel?) -> some View {
         if let model {
-            ShoppingPage(model: model, search: search)
+            ShoppingPage(model: model, search: "")
                 .navigationTitle("Alışveriş")
         }
     }
 
     private func found(_ model: AppModel?) -> some View {
-        RecipeList(model: model, type: nil, search: search, selection: $recipeID) {
+        RecipeList(model: model, type: nil, search: search, selection: $foundID) {
             form = RecipeFormTarget(recipe: nil)
         }
         .navigationTitle("Ara")
-        .recipePage(model, id: $recipeID)
+        .recipePage(model, id: $foundID)
     }
 }
 

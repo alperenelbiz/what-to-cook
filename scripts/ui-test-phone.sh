@@ -20,10 +20,14 @@ grep -E "Executed [0-9]+ tests?, with" "$OUT/xcodebuild.log" | tail -1 || true
 grep -E "TEST (SUCCEEDED|FAILED)" "$OUT/xcodebuild.log" || true
 
 if [[ -d "$OUT/ui.xcresult" ]]; then
-  xcrun xcresulttool export attachments --path "$OUT/ui.xcresult" --output-path "$OUT/shots" >/dev/null
-  # One line per picture: test, attachment name, file.
-  jq -r '.[] | .testIdentifier as $test | .attachments[]
+  xcrun xcresulttool export attachments --path "$OUT/ui.xcresult" --output-path "$OUT/shots" >/dev/null || true
+  # One line per picture: test, attachment name, file (needs jq; without it the listing is skipped, the status stays).
+  if ! command -v jq >/dev/null; then
+    echo "jq not found: pictures are in $OUT/shots, listing skipped"
+  else
+    jq -r '.[] | .testIdentifier as $test | .attachments[]
          | select(.exportedFileName | endswith(".png"))
-         | "\($test)  \(.suggestedHumanReadableName)  '"$OUT"'/shots/\(.exportedFileName)"' "$OUT/shots/manifest.json"
+         | "\($test)  \(.suggestedHumanReadableName)  '"$OUT"'/shots/\(.exportedFileName)"' "$OUT/shots/manifest.json" || true
+  fi
 fi
 exit $STATUS
