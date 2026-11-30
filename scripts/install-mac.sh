@@ -44,11 +44,14 @@ xcodebuild -project WhatToCook.xcodeproj -scheme WhatToCook -configuration Relea
 # Exit status of osascript is checked: a failed check is "cannot tell", never "not running".
 running() {
   local out
-  out="$(osascript -e "application id \"$ID\" is running" 2>/dev/null)" || {
+  # An id LaunchServices does not know (first install on a clean Mac) fails with -1728: not running.
+  out="$(osascript -e "application id \"$ID\" is running" 2>&1)" || {
+    [[ "$out" == *"-1728"* ]] && return 1
     echo "Cannot tell if What to Cook runs (osascript failed). Nothing was changed." >&2; exit 1; }
   [[ "$out" == "true" ]]
 }
-if running; then
+# Nothing installed at the target: no copy of this app to quit, so skip the check.
+if [[ -n "$HERE" ]] && running; then
   osascript -e "tell application id \"$ID\" to quit" 2>/dev/null || true
   for _ in {1..20}; do running || break; sleep 0.5; done
   if running; then
