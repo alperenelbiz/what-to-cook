@@ -65,11 +65,11 @@ struct RecipeDetail: View {
     @ViewBuilder private var nutrition: some View {
         if let n = recipe.nutrition, let kcal = n.kcal {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(Int(kcal.rounded()))").font(.title2.bold()).monospacedDigit()
+                Text(NumberText.whole(kcal) ?? "–").font(.title2.bold()).monospacedDigit()
                 Text("kcal").font(.subheadline).foregroundStyle(.secondary)
                 Text("porsiyon başına").font(.subheadline).foregroundStyle(.secondary)
                 let macros = [("protein", n.protein), ("karbonhidrat", n.carbs), ("yağ", n.fat)]
-                    .compactMap { name, value in value.map { "\(name) \(Int($0.rounded())) g" } }
+                    .compactMap { name, value in value.flatMap(NumberText.whole).map { "\(name) \($0) g" } }
                 if !macros.isEmpty {
                     Text("· " + macros.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
                         .monospacedDigit()
