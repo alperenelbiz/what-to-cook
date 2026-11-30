@@ -79,7 +79,13 @@ final class AppSession {
 
     private func activate(_ folder: URL) async {
         watching?.cancel()
+        #if DEBUG
+        let undoSeconds = LaunchOptions(arguments: CommandLine.arguments).undoSeconds
+        let next = undoSeconds.map { AppModel(store: FolderStore(folder: folder), undoWindow: .seconds($0)) }
+            ?? AppModel(store: FolderStore(folder: folder))
+        #else
         let next = AppModel(store: FolderStore(folder: folder))
+        #endif
         self.folder = folder
         model = next
         await next.load()

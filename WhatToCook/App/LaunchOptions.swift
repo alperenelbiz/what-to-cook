@@ -15,6 +15,10 @@ nonisolated struct LaunchOptions: Sendable {
     var showShopping = false
     /// `-shoppingInspector YES` (DEBUG): starts on Kiler with the shopping inspector open, for screenshots.
     var shoppingInspector = false
+    /// `-undoSeconds 60` (DEBUG): how long the "Geri al" bar stays, so it can be captured.
+    var undoSeconds: Double?
+    /// `-checkFirst YES` (DEBUG, with `-showShopping`): checks the first row at launch, for screenshots of the bar.
+    var checkFirst = false
     /// `-openForm YES` (DEBUG): opens the new-recipe form at launch, for screenshots.
     var openForm = false
     /// `-formDemo YES` (DEBUG, with `-openForm`): the form opens with sample lines and steps.
@@ -35,6 +39,8 @@ nonisolated struct LaunchOptions: Sendable {
         showPantry = value("-showPantry") == "YES"
         showShopping = value("-showShopping") == "YES"
         shoppingInspector = value("-shoppingInspector") == "YES"
+        undoSeconds = value("-undoSeconds").flatMap(Double.init)
+        checkFirst = value("-checkFirst") == "YES"
         openForm = value("-openForm") == "YES"
         formDemo = value("-formDemo") == "YES"
         appearance = value("-appearance")

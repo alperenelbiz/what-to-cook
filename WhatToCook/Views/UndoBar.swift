@@ -6,18 +6,30 @@ struct UndoBar: View {
     let undo: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle")
+                .foregroundStyle(Palette.zeytin)
             Text(text)
-                .font(.callout)
+                .font(.subheadline)
                 .lineLimit(1)
-            Button("Geri al", action: undo)
-                .buttonStyle(.borderless)
-                .fontWeight(.semibold)
-                .foregroundStyle(Palette.pulbiber)
+                .truncationMode(.tail)
+            Button(action: undo) {
+                Text("Geri al")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Palette.pulbiber)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(.fill, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .layoutPriority(1)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
         .glassEffect(.regular, in: .capsule)
-        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .padding(.horizontal, 12)
+        .onAppear { AccessibilityNotification.Announcement(text).post() }
     }
 }

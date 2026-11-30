@@ -5,7 +5,7 @@ struct AddShoppingItem: View {
     let model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
-    @State private var failed = false
+    @State private var failure: String?
     @FocusState private var focused: Bool
 
     private var suggestions: [Suggestion] {
@@ -23,7 +23,7 @@ struct AddShoppingItem: View {
                 .focused($focused)
                 .accessibilityIdentifier("shopping-add-field")
                 .onSubmit(addFree)
-                .onChange(of: text) { failed = false }
+                .onChange(of: text) { failure = nil }
             if !suggestions.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(suggestions, id: \.ingredient.id) { suggestion in
@@ -42,8 +42,8 @@ struct AddShoppingItem: View {
                     }
                 }
             }
-            if failed {
-                Text("Eklenemedi. Zaten listede olabilir.")
+            if let failure {
+                Text(failure)
                     .font(.footnote).foregroundStyle(.secondary)
             }
             HStack {
@@ -65,13 +65,20 @@ struct AddShoppingItem: View {
     private func addFree() {
         guard !trimmed.isEmpty else { return }
         Task {
-            if await model.addFree(trimmed) { dismiss() } else { failed = true }
+            if await model.addFree(trimmed) { dismiss() } else { fail() }
         }
     }
 
     private func pick(_ ingredient: Ingredient) {
         Task {
-            if await model.addToList(ingredientId: ingredient.id) { dismiss() } else { failed = true }
+            if await model.addToList(ingredientId: ingredient.id) { dismiss() } else { fail() }
         }
+    }
+
+    /// The model's reason when it gave one (read-only file), else the usual cause. The banner behind the sheet would
+    /// repeat it, so it is cleared here.
+    private func fail() {
+        failure = model.message ?? "Eklenemedi. Zaten listede olabilir."
+        model.message = nil
     }
 }

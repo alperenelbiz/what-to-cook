@@ -44,13 +44,27 @@ final class ShoppingUITests: XCTestCase {
         check.click()
         XCTAssertTrue(app.staticTexts["Maydanoz artık kilerde"].waitForExistence(timeout: 5))
         app.buttons["Geri al"].click()
-        XCTAssertTrue(app.buttons["check-Maydanoz"].waitForExistence(timeout: 5))
+        // Undo: the toast is gone, the row is open again (not "kilerde") and the pantry has Maydanoz missing.
+        let toastGone = expectation(for: NSPredicate(format: "exists == false"),
+                                    evaluatedWith: app.staticTexts["Maydanoz artık kilerde"])
+        XCTAssertEqual(XCTWaiter().wait(for: [toastGone], timeout: 5), .completed)
+        let open = expectation(for: NSPredicate(format: "label == 'Maydanoz işaretle'"),
+                               evaluatedWith: app.buttons["check-Maydanoz"])
+        XCTAssertEqual(XCTWaiter().wait(for: [open], timeout: 5), .completed)
+        app.outlines.staticTexts["Kiler"].firstMatch.click()
+        let missing = app.checkBoxes["pantry-Maydanoz"]
+        XCTAssertTrue(missing.waitForExistence(timeout: 10))
+        XCTAssertEqual(missing.value as? Int, 0)
+        app.outlines.staticTexts["Alışveriş"].firstMatch.click()
 
+        XCTAssertTrue(app.buttons["check-Maydanoz"].waitForExistence(timeout: 5))
         app.buttons["check-Maydanoz"].click()
         XCTAssertTrue(app.staticTexts["Maydanoz artık kilerde"].waitForExistence(timeout: 5))
         let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["Geri al"])
         XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 10), .completed)
-        XCTAssertFalse(app.buttons["check-Maydanoz"].exists)
+        let rowGone = expectation(for: NSPredicate(format: "exists == false"),
+                                  evaluatedWith: app.buttons["check-Maydanoz"])
+        XCTAssertEqual(XCTWaiter().wait(for: [rowGone], timeout: 5), .completed)
 
         app.outlines.staticTexts["Kiler"].firstMatch.click()
         let box = app.checkBoxes["pantry-Maydanoz"]

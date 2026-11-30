@@ -8,7 +8,7 @@ struct ShoppingList: View {
     /// The inspector variant: a header with the count and a ＋ button, tighter rows.
     var compact = false
 
-    @State private var adding = false
+    @State private var addingFromHeader = false
 
     /// The list as shown: the item just checked stays (checked) until its undo bar goes away.
     private var groups: [(ShoppingGroup, [ShoppingRow])] {
@@ -34,7 +34,6 @@ struct ShoppingList: View {
             }
         }
         .animation(.snappy, value: model.pendingUndo)
-        .sheet(isPresented: $adding) { AddShoppingItem(model: model) }
     }
 
     private var header: some View {
@@ -50,9 +49,10 @@ struct ShoppingList: View {
 
     /// The ＋ of the inspector header; the page has its own in the toolbar (`ShoppingPage`).
     private var addButton: some View {
-        Button("Listeye ekle", systemImage: "plus") { adding = true }
+        Button("Listeye ekle", systemImage: "plus") { addingFromHeader = true }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
+            .sheet(isPresented: $addingFromHeader) { AddShoppingItem(model: model) }
     }
 
     @ViewBuilder private var content: some View {
@@ -68,45 +68,66 @@ struct ShoppingList: View {
                 ContentUnavailableView.search(text: search)
             }
         } else {
-            List {
-                ForEach(groups, id: \.0) { group, rows in
-                    Section(group.title) {
-                        ForEach(rows) { row in self.row(row) }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    ForEach(groups, id: \.0) { group, rows in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(group.title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                                .padding(.horizontal, 4)
+                                .accessibilityAddTraits(.isHeader)
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
+                                    if index > 0 { Divider().padding(.leading, compact ? 42 : 50) }
+                                    row(item)
+                                }
+                            }
+                            .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
                     }
                 }
+                .padding(compact ? 12 : 24)
+                .padding(.bottom, 56)
             }
-            .listStyle(.inset)
         }
     }
 
     private func row(_ row: ShoppingRow) -> some View {
         let checked = model.pendingUndo?.itemId == row.id
+        let size: CGFloat = compact ? 20 : 26
         return HStack(alignment: .center, spacing: 12) {
             Button { Task { await model.check(row.id) } } label: {
-                Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: compact ? 20 : 24, weight: .regular))
-                    .foregroundStyle(checked ? Palette.zeytin : Color.secondary)
-                    .contentShape(Circle())
+                ZStack {
+                    if checked {
+                        Circle().fill(Palette.zeytin)
+                        Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .bold))
+                            .foregroundStyle(.white)
+                    } else {
+                        Circle().strokeBorder(.tertiary, lineWidth: 1.7)
+                    }
+                }
+                .frame(width: size, height: size)
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .disabled(checked)
+            .allowsHitTesting(!checked)
             .accessibilityLabel(checked ? "\(row.name), kilerde" : "\(row.name) işaretle")
             .accessibilityIdentifier("check-\(row.name)")
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.name).font(.system(size: 15))
+                    .strikethrough(checked)
+                    .foregroundStyle(checked ? .tertiary : .primary)
                 if !row.recipeNames.isEmpty {
                     Text(row.recipeNames.joined(separator: ", "))
-                        .font(.system(size: 13)).foregroundStyle(.secondary)
+                        .font(.system(size: 13))
+                        .strikethrough(checked)
+                        .foregroundStyle(checked ? .tertiary : .secondary)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, compact ? 1 : 3)
-        .opacity(checked ? 0.6 : 1)
+        .padding(.horizontal, 12)
+        .padding(.vertical, compact ? 6 : 8)
         .contextMenu {
-            Button("Listeden çıkar", role: .destructive) { Task { await model.removeFromList(row.id) } }
-        }
-        .swipeActions {
             Button("Listeden çıkar", role: .destructive) { Task { await model.removeFromList(row.id) } }
         }
     }

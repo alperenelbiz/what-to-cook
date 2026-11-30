@@ -170,6 +170,12 @@ struct RootView: View {
                 form = RecipeFormTarget(recipe: nil, demo: true)
             }
         }
+        .task(id: session.model?.shopping.count) {
+            // `-checkFirst YES`: checks Maydanoz once the list is loaded (screenshots of the undo bar).
+            guard LaunchOptions(arguments: CommandLine.arguments).checkFirst, let model = session.model,
+                  let item = model.shopping.values.first(where: { !$0.removed && $0.ingredientId != nil }) else { return }
+            await model.check(item.id)
+        }
         .task(id: session.model?.recipes.count) {
             // `-selectRecipe <name>`: opens that recipe's page (screenshots).
             if recipeID == nil, let name = LaunchOptions(arguments: CommandLine.arguments).selectRecipe,
