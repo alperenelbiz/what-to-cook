@@ -91,9 +91,12 @@ struct ShoppingList: View {
                     ForEach(rows) { item in
                         row(item, phone: true)
                             .swipeActions(edge: .trailing) {
-                                Button("Listeden çıkar", systemImage: "minus.circle", role: .destructive) {
+                                // Not `role: .destructive`: that takes the row off the screen at once, even if the
+                                // removal fails.
+                                Button("Listeden çıkar", systemImage: "minus.circle") {
                                     Task { await model.removeFromList(item.id) }
                                 }
+                                .tint(Palette.sumak)
                             }
                     }
                 } header: {
@@ -149,7 +152,9 @@ struct ShoppingList: View {
                     }
                 }
                 .frame(width: size, height: size)
-                .frame(minWidth: phone ? 44 : 0, minHeight: phone ? 44 : 0)
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44)
+                #endif
                 .contentShape(phone ? AnyShape(Rectangle()) : AnyShape(Circle()))
             }
             .buttonStyle(.plain)

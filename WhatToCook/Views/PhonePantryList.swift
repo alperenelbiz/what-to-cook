@@ -80,7 +80,7 @@ struct PhonePantryList: View {
         }
         .sheet(item: $editing) { ingredient in
             IngredientEditor(title: "Malzemeyi düzenle", name: ingredient.name, category: ingredient.category) { name, category in
-                await update(ingredient, name: name, category: category)
+                await model.saveEdit(of: ingredient, name: name, category: category)
             }
         }
     }
@@ -104,31 +104,13 @@ struct PhonePantryList: View {
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             // Red but not `role: .destructive`: that role takes the row off the screen at once, and a refused delete
             // (a recipe links the ingredient) would leave the list without a row the model still has.
-            Button("Sil", systemImage: "trash") { Task { await delete(ingredient) } }
-                .tint(.red)
+            Button("Sil", systemImage: "trash") { Task { await model.deleteReportingUse(ingredient) } }
+                .tint(Palette.sumak)
         }
         .swipeActions(edge: .leading) {
             Button("Düzenle", systemImage: "pencil") { editing = ingredient }
                 .tint(Palette.pulbiber)
         }
-    }
-
-    private func delete(_ ingredient: Ingredient) async {
-        let used = await model.deleteIngredient(ingredient.id)
-        if !used.isEmpty {
-            let names = used.map(\.name).sorted { TurkishText.compare($0, $1) == .orderedAscending }
-            model.message = "Bu malzeme şu tariflerde kullanılıyor: " + names.joined(separator: ", ")
-        }
-    }
-
-    private func update(_ ingredient: Ingredient, name: String, category: IngredientCategory) async -> String? {
-        var changed = ingredient
-        changed.name = name
-        changed.category = category
-        if await model.updateIngredient(changed) { return nil }
-        let reason = model.message ?? "Malzeme kaydedilemedi"
-        model.message = nil
-        return reason
     }
 }
 #endif

@@ -265,6 +265,14 @@ struct Banners: View {
                 banner(message, tint: Palette.pulbiberWash) { model.message = nil }
             }
         }
+        #if os(iOS)
+        // On iPhone the message goes by itself after a few seconds (read-only reasons stay).
+        .task(id: model.message) {
+            guard let shown = model.message else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled, model.message == shown { model.message = nil }
+        }
+        #endif
     }
 
     private func banner(_ text: String, tint: Color, dismiss: (() -> Void)?) -> some View {
@@ -279,7 +287,11 @@ struct Banners: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        #if os(iOS)
+        .background(tint, ignoresSafeAreaEdges: [])     // stays below the navigation bar, does not tint it
+        #else
         .background(tint)
+        #endif
         .accessibilityElement(children: .combine)
     }
 }

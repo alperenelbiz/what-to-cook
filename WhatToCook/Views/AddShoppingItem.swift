@@ -14,6 +14,57 @@ struct AddShoppingItem: View {
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    #if os(iOS)
+    /// iPhone: a navigation-bar form sheet. The field and the suggestions are list rows (44 pt) that scroll above the
+    /// keyboard; Vazgeç and Ekle sit in the bar, so nothing hides behind the keyboard. Large only, for the same reason.
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    TextField("Ad", text: $text, prompt: Text("Örn. peçete ya da maydanoz"))
+                        .focused($focused)
+                        .accessibilityIdentifier("shopping-add-field")
+                        .onSubmit(addFree)
+                        .onChange(of: text) { failure = nil }
+                        .frame(minHeight: 44)
+                }
+                if !suggestions.isEmpty {
+                    Section {
+                        ForEach(suggestions, id: \.ingredient.id) { suggestion in
+                            Button { pick(suggestion.ingredient) } label: {
+                                HStack {
+                                    Text(suggestion.ingredient.name)
+                                    Spacer()
+                                    Text(suggestion.ingredient.category.title)
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                            }
+                            .foregroundStyle(.primary)
+                            .accessibilityIdentifier("shopping-suggestion-\(suggestion.ingredient.name)")
+                        }
+                    }
+                }
+                if let failure {
+                    Text(failure).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Listeye ekle")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Vazgeç", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Ekle", action: addFree).disabled(trimmed.isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.large])
+        .onAppear { focused = true }
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Listeye ekle").font(.headline)
@@ -58,14 +109,11 @@ struct AddShoppingItem: View {
             }
         }
         .padding(20)
-        #if os(macOS)
         .frame(minWidth: 340)
-        #else
-        .frame(maxHeight: .infinity, alignment: .top)
-        .presentationDetents([.medium, .large])
-        #endif
         .onAppear { focused = true }
     }
+
+    #endif
 
     private func addFree() {
         guard !trimmed.isEmpty else { return }

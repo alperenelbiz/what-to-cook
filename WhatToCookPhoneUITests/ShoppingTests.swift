@@ -78,4 +78,39 @@ final class ShoppingTests: PhoneUITestCase {
         XCTAssertTrue(app.buttons["check-Maydanoz"].waitForExistence(timeout: 10))
         shot("shopping-dark")
     }
+
+    func testReadOnlyShoppingKeepsToolbarReachable() throws {
+        let app = launch(["-tab", "shopping"]) { folder in
+            try Data(#"{"version":2,"items":[]}"#.utf8).write(to: folder.appending(path: "shopping.json"))
+        }
+        XCTAssertTrue(app.staticTexts["Liste okunamadı"].waitForExistence(timeout: 10))
+        let plus = app.buttons["Listeye ekle"]
+        XCTAssertTrue(plus.exists)
+        XCTAssertFalse(plus.isEnabled)
+        shot("shopping-read-only")
+        app.tabBars.firstMatch.buttons["Tarifler"].tap()
+        let gear = app.buttons["settings"]
+        XCTAssertTrue(gear.waitForExistence(timeout: 10))
+        XCTAssertTrue(gear.isHittable)
+        XCTAssertTrue(app.buttons["type-menu"].isHittable)
+        shot("recipes-read-only")
+    }
+
+    func testAddSheetSuggestionsAboveKeyboard() throws {
+        let app = launchWithList()
+        app.buttons["Listeye ekle"].tap()
+        let field = app.textFields["shopping-add-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText("taze")
+        // The software keyboard is up (the simulator may follow the hardware one; the check only counts when it shows).
+        let suggestion = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'shopping-suggestion-'")).firstMatch
+        let add = app.buttons["Ekle"]
+        XCTAssertTrue(add.isHittable)
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+        if app.keyboards.firstMatch.exists {
+            XCTAssertLessThanOrEqual(suggestion.frame.maxY, app.keyboards.firstMatch.frame.minY)
+            XCTAssertGreaterThanOrEqual(suggestion.frame.height, 44)
+        }
+        shot("shopping-add-keyboard")
+    }
 }

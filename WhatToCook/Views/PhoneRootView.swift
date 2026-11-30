@@ -35,18 +35,18 @@ struct PhoneRootView: View {
         let model = session.model
         TabView(selection: $tab) {
             Tab("Tarifler", systemImage: "book", value: PhoneTab.recipes) {
-                NavigationStack { recipes(model) }
+                NavigationStack { recipes(model).bannered(model) }
             }
             Tab("Kiler", systemImage: "basket", value: PhoneTab.pantry) {
-                NavigationStack { pantry(model) }
+                NavigationStack { pantry(model).bannered(model) }
             }
             Tab("Alışveriş", systemImage: "cart", value: PhoneTab.shopping) {
-                NavigationStack { shopping(model) }
+                NavigationStack { shopping(model).bannered(model) }
             }
             .badge(PhoneTabs.badge(.shopping, shopping: model?.shopping ?? [:]))
             // The system draws it as the separate search button; its field lives in this tab's own content.
             Tab("Ara", systemImage: "magnifyingglass", value: PhoneTab.search, role: .search) {
-                NavigationStack { found(model) }
+                NavigationStack { found(model).bannered(model) }
                     .searchable(text: $search, prompt: "Tarif veya malzeme ara")
                     .searchPresentationToolbarBehavior(.avoidHidingContent)
             }
@@ -54,7 +54,6 @@ struct PhoneRootView: View {
         .tint(Palette.pulbiber)
         // Selecting the search tab opens its field (the field itself lives in that tab's stack).
         .tabViewSearchActivation(.searchTabSelection)
-        .bannered(model)
         .sheet(isPresented: $showsSettings) {
             SettingsView().environment(session)
         }

@@ -11,8 +11,9 @@ final class PantryTests: PhoneUITestCase {
         XCTAssertTrue(maydanoz.waitForExistence(timeout: 10))
         XCTAssertEqual(maydanoz.value as? String, "0")
         shot("pantry-light")
-        // The row's switch element spans the row; the system switch itself sits at its right edge.
-        maydanoz.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        // The row's switch element spans the row; the system switch is the one inside it.
+        let inner = maydanoz.switches.firstMatch
+        (inner.exists ? inner : maydanoz).tap()
         expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: maydanoz)
         waitForExpectations(timeout: 10)
         let filter = app.segmentedControls.firstMatch
@@ -41,6 +42,10 @@ final class PantryTests: PhoneUITestCase {
         let message = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'tariflerde kullanılıyor'")).firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 10))
         XCTAssertTrue(message.label.contains("Mercimek köftesi"))
+        // The banner sits below the navigation bar: the toolbar ＋ stays tappable and does not overlap it.
+        let plus = app.buttons["new-ingredient"]
+        XCTAssertTrue(plus.isHittable)
+        XCTAssertFalse(plus.frame.intersects(message.frame), "banner \(message.frame) covers ＋ \(plus.frame)")
         shot("pantry-delete-refused")
         XCTAssertTrue(app.switches["pantry-Maydanoz"].waitForExistence(timeout: 5))
     }
@@ -82,5 +87,29 @@ final class PantryTests: PhoneUITestCase {
         let app = launch(["-tab", "pantry", "-appearance", "dark"])
         XCTAssertTrue(app.switches["pantry-Maydanoz"].waitForExistence(timeout: 10))
         shot("pantry-dark")
+    }
+
+    func testSearchFieldsAreIndependent() throws {
+        let app = launch(["-tab", "pantry"])
+        let field = app.searchFields["Malzeme ara"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("maydanoz")
+        XCTAssertTrue(app.switches["pantry-Maydanoz"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.switches["pantry-Taze soğan"].exists)
+        app.keyboards.buttons["search"].tap()
+        // Alışveriş and Ara do not carry Kiler's text.
+        app.tabBars.firstMatch.buttons["Alışveriş"].tap()
+        let shopField = app.searchFields["Listede ara"]
+        XCTAssertTrue(shopField.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(shopField.value as? String, "maydanoz")
+        // Kiler keeps its own text.
+        app.tabBars.firstMatch.buttons["Kiler"].tap()
+        XCTAssertTrue(app.switches["pantry-Maydanoz"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.switches["pantry-Taze soğan"].exists)
+        // Ara does not carry it: both recipes are listed.
+        app.tabBars.firstMatch.buttons["Ara"].tap()
+        XCTAssertTrue(app.staticTexts["Mercimek çorbası"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Mercimek köftesi"].exists)
     }
 }

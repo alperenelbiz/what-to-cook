@@ -143,21 +143,31 @@ struct PantryView: View {
         }
     }
 
-    private func delete(_ ingredient: Ingredient) async {
-        let used = await model.deleteIngredient(ingredient.id)
+    private func delete(_ ingredient: Ingredient) async { await model.deleteReportingUse(ingredient) }
+
+    private func update(_ ingredient: Ingredient, name: String, category: IngredientCategory) async -> String? {
+        await model.saveEdit(of: ingredient, name: name, category: category)
+    }
+}
+
+extension AppModel {
+    /// Deletes an ingredient; when recipes link it the delete is refused and `message` names them (Mac and iPhone).
+    func deleteReportingUse(_ ingredient: Ingredient) async {
+        let used = await deleteIngredient(ingredient.id)
         if !used.isEmpty {
             let names = used.map(\.name).sorted { TurkishText.compare($0, $1) == .orderedAscending }
-            model.message = "Bu malzeme şu tariflerde kullanılıyor: " + names.joined(separator: ", ")
+            message = "Bu malzeme şu tariflerde kullanılıyor: " + names.joined(separator: ", ")
         }
     }
 
-    private func update(_ ingredient: Ingredient, name: String, category: IngredientCategory) async -> String? {
+    /// Renames / recategorises an ingredient. A Turkish reason for the editor sheet, or nil when it was saved.
+    func saveEdit(of ingredient: Ingredient, name: String, category: IngredientCategory) async -> String? {
         var changed = ingredient
         changed.name = name
         changed.category = category
-        if await model.updateIngredient(changed) { return nil }
-        let reason = model.message ?? "Malzeme kaydedilemedi"
-        model.message = nil
+        if await updateIngredient(changed) { return nil }
+        let reason = message ?? "Malzeme kaydedilemedi"
+        message = nil
         return reason
     }
 }
