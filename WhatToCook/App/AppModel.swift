@@ -152,6 +152,19 @@ final class AppModel {
         }
     }
 
+    /// The app went to the background (iPhone). Only the log: the caller flushes inside its background task, so queued
+    /// writes finish and nothing new is started.
+    func sceneWentToBackground() {
+        StepLog.note(.background)
+    }
+
+    /// The app is active again (iPhone): reads the folder through the same path as a folder change, so memory is
+    /// merged with the files (a file another device wrote, or one that arrived from iCloud meanwhile) and never replaced.
+    func sceneBecameActive() async {
+        StepLog.note(.resume)
+        await load()
+    }
+
     /// Reloads on every change in the folder; a burst of events costs one reload.
     func watch() async {
         var scheduled = false

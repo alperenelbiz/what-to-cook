@@ -2,6 +2,10 @@ import SwiftUI
 
 @main
 struct WhatToCookApp: App {
+    #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var wasActive = false
+    #endif
     @State private var session: AppSession?
     #if os(macOS)
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
@@ -29,6 +33,28 @@ struct WhatToCookApp: App {
         #if os(macOS)
         .defaultSize(width: 1280, height: 800)
         #endif
+        #if os(iOS)
+        .onChange(of: scenePhase) { _, phase in
+            guard let model = session?.model else { return }
+            switch phase {
+            case .background:
+                // The task begins here, in this turn, before any hop; it ends when the queued writes end, or when the
+                // time runs out first (a change may then be lost; the next launch reads the files).
+                let saving = Self.beginBackgroundSave()
+                model.sceneWentToBackground()
+                Task {
+                    await model.flush()
+                    saving.finish()
+                }
+            case .active:
+                // The first activation is the launch (its load runs in `start()`); later ones read again.
+                if wasActive { Task { await model.sceneBecameActive() } }
+                wasActive = true
+            default:
+                break
+            }
+        }
+        #endif
         #if os(macOS)
         Settings {
             if let session {
@@ -39,6 +65,32 @@ struct WhatToCookApp: App {
         #endif
     }
 }
+
+#if os(iOS)
+extension WhatToCookApp {
+    /// A background task named "Tarifleri kaydet" around the model's flush, begun synchronously. Both closures run on the
+    /// main actor: `begin` runs `start` at once on its caller's, and iOS calls the expiration handler on the main thread.
+    fileprivate static func beginBackgroundSave() -> BackgroundSave.Session {
+        let began = ContinuousClock.now
+        return BackgroundSave.begin(
+            start: { expiration in
+                MainActor.assumeIsolated {
+                    StepLog.note(.backgroundSaveStart)
+                    return UIApplication.shared.beginBackgroundTask(withName: "Tarifleri kaydet", expirationHandler: {
+                        StepLog.note(.backgroundSaveExpired)
+                        expiration()
+                    })
+                }
+            },
+            end: { task in
+                MainActor.assumeIsolated {
+                    UIApplication.shared.endBackgroundTask(task)
+                    StepLog.note(.backgroundSaveEnd(ms: StepLog.milliseconds(ContinuousClock.now - began)))
+                }
+            })
+    }
+}
+#endif
 
 #if os(macOS)
 /// Quitting waits until every queued write is done (at most 10 s), so the last change reaches the file.

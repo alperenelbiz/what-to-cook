@@ -26,6 +26,8 @@ actor FolderStore: RecipeStore {
     /// The conflict backups written by the current load, by relative path.
     private var backups: [String] = []
     private let resolver: ConflictResolver
+    /// The files the last load found only in iCloud, by relative path: one that is read in a later load has arrived.
+    private var waiting: Set<String> = []
 
     /// `resolver` is the `NSFileVersion` plumbing; tests pass a fake, since a real conflict needs two devices.
     init(folder: URL, now: @escaping @Sendable () -> Date = Date.init, resolver: ConflictResolver = .files) {
@@ -40,6 +42,7 @@ actor FolderStore: RecipeStore {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             // A folder that is gone must not load as empty: the app would show nothing and its saves would fail.
+            StepLog.note(.folderMissing)
             throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: folder.path])
         }
         readOnly = [:]
@@ -66,7 +69,24 @@ actor FolderStore: RecipeStore {
         }
         snapshot.readOnly = readOnly
         snapshot.conflictBackups = backups
+        noteStep(of: snapshot)
         return snapshot
+    }
+
+    /// The step-log lines of a load: the files that are only in iCloud now, the ones that arrived since the last load,
+    /// and the read itself. Kinds and counts only.
+    private func noteStep(of snapshot: StoreSnapshot) {
+        let missing = Set(readOnly.filter { $0.value == ReadOnlyReason.notDownloaded }.keys)
+        for path in missing.subtracting(waiting).sorted() {
+            if let file = StepLogFile(path: path) { StepLog.note(.fileNotDownloaded(file)) }
+        }
+        for path in waiting.subtracting(missing).sorted() where existing.contains(path) {
+            if let file = StepLogFile(path: path) { StepLog.note(.fileArrived(file)) }
+        }
+        waiting = missing
+        let files = [FolderLayout.ingredientsName, FolderLayout.pantryName, FolderLayout.shoppingName]
+            .filter { existing.contains($0) }.count
+        StepLog.note(.folderRead(files: files, recipes: snapshot.recipes.count))
     }
 
     /// Reads one entry file after merging its conflict versions. Nil when it is missing or read-only (then recorded).

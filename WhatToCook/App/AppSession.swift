@@ -27,6 +27,7 @@ final class AppSession {
     private nonisolated static let bookmarkKey = "userFolderBookmark"
 
     init(options: LaunchOptions) {
+        StepLog.note(.launch)
         // A `-store` run keeps its bookmark in its own root, never in the app's preferences.
         let file = options.storeRoot?.appending(path: "folder-bookmark")
         bookmarkFile = file
