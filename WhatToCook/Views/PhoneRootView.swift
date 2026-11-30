@@ -2,7 +2,7 @@
 import SwiftUI
 
 /// The iPhone's root: a floating tab bar (Tarifler, Kiler, Alışveriş and the separate search button), a
-/// `NavigationStack` per tab. Kiler and Alışveriş show the pages they have on the Mac until their own iPhone pages land.
+/// `NavigationStack` per tab. Kiler and Alışveriş each have their own search field that filters only that tab.
 struct PhoneRootView: View {
     @Environment(AppSession.self) private var session
     @State private var tab: PhoneTab
@@ -16,6 +16,9 @@ struct PhoneRootView: View {
     @State private var showsSettings = false
     @State private var showsNewIngredient = false
     @State private var pantryFilter = PantryFilter.all
+    /// Kiler's and Alışveriş's own search texts (the Ara tab's `search` is separate).
+    @State private var pantrySearch = ""
+    @State private var shoppingSearch = ""
 
     init() {
         var start = PhoneTab.recipes
@@ -58,6 +61,18 @@ struct PhoneRootView: View {
         .sheet(item: $form) { target in
             if let model {
                 RecipeForm(model: model, recipe: target.recipe, demo: target.demo) { recipeID = $0 }
+            }
+        }
+        .sheet(isPresented: $showsNewIngredient) {
+            if let model {
+                IngredientEditor(title: "Yeni malzeme") { name, category in
+                    guard await model.addIngredient(name: name, category: category) != nil else {
+                        let reason = model.message ?? "Malzeme eklenemedi"
+                        model.message = nil
+                        return reason
+                    }
+                    return nil
+                }
             }
         }
         .sheet(isPresented: .constant(session.needsFolder)) {
@@ -109,15 +124,24 @@ struct PhoneRootView: View {
 
     @ViewBuilder private func pantry(_ model: AppModel?) -> some View {
         if let model {
-            PantryView(model: model, search: "", filter: pantryFilter, showsNewIngredient: $showsNewIngredient)
+            PhonePantryList(model: model, search: pantrySearch, filter: $pantryFilter,
+                            showsNewIngredient: $showsNewIngredient)
                 .navigationTitle("Kiler")
+                .searchable(text: $pantrySearch, prompt: "Malzeme ara")
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Yeni malzeme", systemImage: "plus") { showsNewIngredient = true }
+                            .accessibilityIdentifier("new-ingredient")
+                    }
+                }
         }
     }
 
     @ViewBuilder private func shopping(_ model: AppModel?) -> some View {
         if let model {
-            ShoppingPage(model: model, search: "")
+            ShoppingPage(model: model, search: shoppingSearch)
                 .navigationTitle("Alışveriş")
+                .searchable(text: $shoppingSearch, prompt: "Listede ara")
         }
     }
 

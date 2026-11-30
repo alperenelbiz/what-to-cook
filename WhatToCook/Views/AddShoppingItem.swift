@@ -58,7 +58,12 @@ struct AddShoppingItem: View {
             }
         }
         .padding(20)
+        #if os(macOS)
         .frame(minWidth: 340)
+        #else
+        .frame(maxHeight: .infinity, alignment: .top)
+        .presentationDetents([.medium, .large])
+        #endif
         .onAppear { focused = true }
     }
 

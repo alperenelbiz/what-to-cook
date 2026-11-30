@@ -25,6 +25,38 @@ struct IngredientEditor: View {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !saving
     }
 
+    #if os(iOS)
+    /// iPhone: a stock form sheet with the buttons in its navigation bar; it opens medium and can grow.
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Ad", text: $name)
+                    .accessibilityIdentifier("ingredient-name")
+                    .focused($focused)
+                    .onSubmit(commit)
+                Picker("Kategori", selection: $category) {
+                    ForEach(IngredientCategory.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .accessibilityIdentifier("ingredient-category")
+                if let error {
+                    Text(error).font(.callout).foregroundStyle(Palette.sumak)
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Vazgeç", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Kaydet", action: commit).disabled(!canSave)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .onAppear { focused = true }
+    }
+    #else
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(title).font(.title3.bold())
@@ -57,6 +89,7 @@ struct IngredientEditor: View {
         .frame(width: 380)
         .onAppear { focused = true }
     }
+    #endif
 
     private func commit() {
         guard canSave else { return }

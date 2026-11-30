@@ -9,6 +9,10 @@ struct ShoppingList: View {
     var compact = false
 
     @State private var addingFromHeader = false
+    // The iPhone rows scale with Dynamic Type (same base sizes, so the Mac does not change).
+    @ScaledMetric(relativeTo: .body) private var nameSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .footnote) private var recipesSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .body) private var checkSize: CGFloat = 26
 
     /// The list as shown: the item just checked stays (checked) until its undo bar goes away.
     private var groups: [(ShoppingGroup, [ShoppingRow])] {
@@ -26,13 +30,7 @@ struct ShoppingList: View {
             if compact { header }
             content
         }
-        .overlay(alignment: .bottom) {
-            if let text = model.undoText {
-                UndoBar(text: text) { Task { await model.undoCheck() } }
-                    .padding(.bottom, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
+        .undoBar(model)
         .animation(.snappy, value: model.pendingUndo)
     }
 
@@ -76,32 +74,69 @@ struct ShoppingList: View {
                 ContentUnavailableView.search(text: search)
             }
         } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(groups, id: \.0) { group, rows in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(group.title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                                .padding(.horizontal, 4)
-                                .accessibilityAddTraits(.isHeader)
-                            VStack(alignment: .leading, spacing: 0) {
-                                ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
-                                    if index > 0 { Divider().padding(.leading, compact ? 42 : 50) }
-                                    row(item)
-                                }
-                            }
-                            .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
-                    }
-                }
-                .padding(compact ? 12 : 24)
-                .padding(.bottom, 56)
-            }
+            #if os(iOS)
+            phoneList(groups)
+            #else
+            macList(groups)
+            #endif
         }
     }
 
-    private func row(_ row: ShoppingRow) -> some View {
+    #if os(iOS)
+    /// The iPhone list (mockup iPhone screen 4): inset grouped, a section per group, swipe left removes.
+    private func phoneList(_ groups: [(ShoppingGroup, [ShoppingRow])]) -> some View {
+        List {
+            ForEach(groups, id: \.0) { group, rows in
+                Section {
+                    ForEach(rows) { item in
+                        row(item, phone: true)
+                            .swipeActions(edge: .trailing) {
+                                Button("Listeden çıkar", systemImage: "minus.circle", role: .destructive) {
+                                    Task { await model.removeFromList(item.id) }
+                                }
+                            }
+                    }
+                } header: {
+                    Text(group.title).textCase(nil)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+    }
+    #endif
+
+    #if os(macOS)
+    private func macList(_ groups: [(ShoppingGroup, [ShoppingRow])]) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                ForEach(groups, id: \.0) { group, rows in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(group.title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                            .accessibilityAddTraits(.isHeader)
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
+                                if index > 0 { Divider().padding(.leading, compact ? 42 : 50) }
+                                row(item)
+                            }
+                        }
+                        .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                }
+            }
+            .padding(compact ? 12 : 24)
+            .padding(.bottom, 56)
+        }
+    }
+    #endif
+
+    /// One row. `phone`: inside the iPhone's inset grouped list (the list draws the card, the padding and the
+    /// separators; the check keeps a 44 pt tap target).
+    private func row(_ row: ShoppingRow, phone: Bool = false) -> some View {
         let checked = model.pendingUndo?.itemId == row.id
-        let size: CGFloat = compact ? 20 : 26
+        let size: CGFloat = compact ? 20 : (phone ? checkSize : 26)
+        let nameFont: CGFloat = phone ? nameSize : 15
+        let recipesFont: CGFloat = phone ? recipesSize : 13
         return HStack(alignment: .center, spacing: 12) {
             Button { Task { await model.check(row.id) } } label: {
                 ZStack {
@@ -114,30 +149,55 @@ struct ShoppingList: View {
                     }
                 }
                 .frame(width: size, height: size)
-                .contentShape(Circle())
+                .frame(minWidth: phone ? 44 : 0, minHeight: phone ? 44 : 0)
+                .contentShape(phone ? AnyShape(Rectangle()) : AnyShape(Circle()))
             }
             .buttonStyle(.plain)
             .allowsHitTesting(!checked)
             .accessibilityLabel(checked ? "\(row.name), işaretlendi" : "\(row.name) işaretle")
             .accessibilityIdentifier("check-\(row.name)")
             VStack(alignment: .leading, spacing: 1) {
-                Text(row.name).font(.system(size: 15))
+                Text(row.name).font(.system(size: nameFont))
                     .strikethrough(checked)
                     .foregroundStyle(checked ? .tertiary : .primary)
                 if !row.recipeNames.isEmpty {
                     Text(row.recipeNames.joined(separator: ", "))
-                        .font(.system(size: 13))
+                        .font(.system(size: recipesFont))
                         .strikethrough(checked)
                         .foregroundStyle(checked ? .tertiary : .secondary)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, compact ? 6 : 8)
+        .padding(.horizontal, phone ? 0 : 12)
+        .padding(.vertical, phone ? 0 : (compact ? 6 : 8))
         .contextMenu {
             Button("Listeden çıkar", role: .destructive) { Task { await model.removeFromList(row.id) } }
         }
+    }
+}
+
+private extension View {
+    /// The "Geri al" capsule: floats at the bottom of the page; on iPhone it is a bottom inset, so it sits above the
+    /// tab bar (and the keyboard) instead of under it.
+    @ViewBuilder func undoBar(_ model: AppModel) -> some View {
+        #if os(iOS)
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            if let text = model.undoText {
+                UndoBar(text: text) { Task { await model.undoCheck() } }
+                    .padding(.vertical, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        #else
+        overlay(alignment: .bottom) {
+            if let text = model.undoText {
+                UndoBar(text: text) { Task { await model.undoCheck() } }
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        #endif
     }
 }
 
@@ -152,8 +212,10 @@ struct ShoppingPage: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Listeye ekle", systemImage: "plus") { adding = true }
+                        #if os(macOS)
                         .buttonStyle(.glassProminent)
                         .tint(Palette.pulbiberFill)
+                        #endif
                         .disabled(model.readOnly[FolderLayout.shoppingName] != nil)
                 }
             }
