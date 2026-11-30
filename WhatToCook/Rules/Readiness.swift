@@ -1,0 +1,76 @@
+import Foundation
+
+nonisolated enum ReadinessSection: Int, CaseIterable, Sendable {
+    case ready, fewMissing, needsShopping
+
+    var title: String {
+        switch self {
+        case .ready: "Hemen yapabilirsin"
+        case .fewMissing: "Biraz eksik"
+        case .needsShopping: "Alışveriş gerek"
+        }
+    }
+
+    static func of(missingCount: Int) -> ReadinessSection {
+        switch missingCount {
+        case ..<1: .ready
+        case 1...2: .fewMissing
+        default: .needsShopping
+        }
+    }
+}
+
+nonisolated struct TraceDot: Equatable, Sendable {
+    let ingredientId: String
+    let present: Bool
+}
+
+nonisolated struct RecipeReadiness: Equatable, Sendable {
+    let recipeId: String
+    let dots: [TraceDot]
+    let missing: [Ingredient]
+
+    var section: ReadinessSection { .of(missingCount: missing.count) }
+}
+
+nonisolated enum Readiness {
+    static func of(_ recipe: Recipe, ingredients: [String: Ingredient],
+                   pantry: [String: PantryEntry]) -> RecipeReadiness {
+        var seen = Set<String>()
+        var dots: [TraceDot] = []
+        var missing: [Ingredient] = []
+        for line in recipe.lines {
+            guard let id = line.ingredientId, !seen.contains(id),
+                  let ingredient = ingredients[id], !ingredient.deleted else { continue }
+            seen.insert(id)
+            let present = pantry[id]?.present ?? false
+            dots.append(TraceDot(ingredientId: id, present: present))
+            if !present { missing.append(ingredient) }
+        }
+        return RecipeReadiness(recipeId: recipe.id, dots: dots, missing: missing)
+    }
+
+    static func sections(_ recipes: [Recipe], ingredients: [String: Ingredient],
+                         pantry: [String: PantryEntry],
+                         type: RecipeType?) -> [(ReadinessSection, [Recipe])] {
+        let scored = recipes
+            .filter { type == nil || $0.type == type }
+            .map { ($0, Readiness.of($0, ingredients: ingredients, pantry: pantry)) }
+        return ReadinessSection.allCases.compactMap { section in
+            let members = scored
+                .filter { $0.1.section == section }
+                .sorted { l, r in
+                    if l.1.missing.count != r.1.missing.count {
+                        return l.1.missing.count < r.1.missing.count
+                    }
+                    return TurkishText.compare(l.0.name, r.0.name) == .orderedAscending
+                }
+                .map(\.0)
+            return members.isEmpty ? nil : (section, members)
+        }
+    }
+
+    static func usage(of ingredientId: String, in recipes: [Recipe]) -> [Recipe] {
+        recipes.filter { r in r.lines.contains { $0.ingredientId == ingredientId } }
+    }
+}
