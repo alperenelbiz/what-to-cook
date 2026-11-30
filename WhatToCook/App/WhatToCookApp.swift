@@ -47,6 +47,16 @@ struct WhatToCookApp: App {
     /// True from the first answer to a `.terminateLater` until the app quits: it is answered once.
     private var answered = false
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        #if DEBUG
+        switch LaunchOptions(arguments: CommandLine.arguments).appearance {
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: break
+        }
+        #endif
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model = session?.model, model.hasPendingWork else { return .terminateNow }
         answered = false

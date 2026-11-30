@@ -5,21 +5,33 @@ import SwiftUI
 struct IngredientTrace: View {
     let dots: [TraceDot]
 
-    #if os(macOS)
-    private let size: CGFloat = 6
-    #else
-    private let size: CGFloat = 7
-    #endif
+    /// Above this many ingredients the dots stop being readable: a count is shown instead.
+    static let maxDots = 12
+    private let size: CGFloat = 8
 
     private var have: Int { dots.filter(\.present).count }
 
     var body: some View {
-        HStack(spacing: 3) {
-            ForEach(Array(dots.sorted { $0.present && !$1.present }.enumerated()), id: \.offset) { _, dot in
-                if dot.present {
-                    Circle().fill(Palette.zeytin).frame(width: size, height: size)
-                } else {
-                    Circle().strokeBorder(Palette.sumak, lineWidth: 1.5).frame(width: size, height: size)
+        Group {
+            if dots.count > Self.maxDots {
+                HStack(spacing: 5) {
+                    Circle().fill(have > 0 ? Palette.zeytin : .clear)
+                        .overlay(Circle().strokeBorder(have > 0 ? .clear : Palette.sumak, lineWidth: 1.5))
+                        .frame(width: size, height: size)
+                    Text("\(have)/\(dots.count) evde")
+                        .font(.system(size: 12, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                HStack(spacing: 4) {
+                    ForEach(Array(dots.sorted { $0.present && !$1.present }.enumerated()), id: \.offset) { _, dot in
+                        if dot.present {
+                            Circle().fill(Palette.zeytin).frame(width: size, height: size)
+                        } else {
+                            Circle().strokeBorder(Palette.sumak, lineWidth: 1.5).frame(width: size, height: size)
+                        }
+                    }
                 }
             }
         }

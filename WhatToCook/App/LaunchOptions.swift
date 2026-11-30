@@ -15,6 +15,8 @@ nonisolated struct LaunchOptions: Sendable {
     var openForm = false
     /// `-formDemo YES` (DEBUG, with `-openForm`): the form opens with sample lines and steps.
     var formDemo = false
+    /// `-appearance light|dark` (DEBUG): forces one appearance, so both can be checked whatever the system uses.
+    var appearance: String?
 
     init(arguments: [String]) {
         func value(_ flag: String) -> String? {
@@ -27,5 +29,6 @@ nonisolated struct LaunchOptions: Sendable {
         showPantry = value("-showPantry") == "YES"
         openForm = value("-openForm") == "YES"
         formDemo = value("-formDemo") == "YES"
+        appearance = value("-appearance")
     }
 }

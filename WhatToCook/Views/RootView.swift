@@ -60,14 +60,14 @@ struct RootView: View {
                     form = RecipeFormTarget(recipe: nil)
                 }
                 .navigationTitle(selection?.title ?? "")
-                .navigationSplitViewColumnWidth(min: 300, ideal: 380, max: 480)
+                .navigationSplitViewColumnWidth(min: 320, ideal: 420, max: 520)
             } detail: {
                 if let recipe = selectedRecipe, let model = session.model {
                     RecipeDetail(recipe: recipe, model: model)
-                } else {
-                    Text("Bir tarif seç")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let model = session.model {
+                    TodayView(model: model, type: typeFilter,
+                              openRecipe: { recipeID = $0 },
+                              openPantry: { selection = .pantry })
                 }
             }
         }

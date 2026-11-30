@@ -20,6 +20,16 @@ final class RecipesUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Biraz eksik"].exists)
         XCTAssertFalse(app.staticTexts["Alışveriş gerek"].exists)
 
+        // With no recipe selected the right pane is the Today summary, its cards open a recipe.
+        XCTAssertTrue(app.staticTexts["Bugün ne pişirsem?"].exists)
+        XCTAssertTrue(app.staticTexts["En yakın tarifler"].exists)
+        let card = app.buttons.matching(identifier: "today-card").firstMatch
+        XCTAssertTrue(card.exists)
+        card.click()
+        // The closest recipe is the ready one: its page replaces the summary.
+        XCTAssertTrue(app.staticTexts["Evde var · 2"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Bugün ne pişirsem?"].exists)
+
         // Rows: meta without kcal, trace label, and the "Eksik:" line.
         XCTAssertTrue(app.staticTexts["Çorba · 35 dk"].exists)
         XCTAssertTrue(app.staticTexts["Ara sıcak · 40 dk"].exists)

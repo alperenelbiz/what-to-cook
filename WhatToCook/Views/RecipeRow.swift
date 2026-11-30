@@ -15,23 +15,36 @@ struct RecipeRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            RecipePhoto(url: imageURL, placeholder: recipe.type.symbol, maxPixels: 132, version: imageVersion)
-                .frame(width: 44, height: 44)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator, lineWidth: 1))
+        HStack(spacing: 14) {
+            RecipePhoto(url: imageURL, placeholder: recipe.type.symbol, maxPixels: 192, version: imageVersion)
+                .frame(width: 64, height: 64)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator, lineWidth: 1))
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(recipe.name).font(.headline)
-                Text(meta).font(.subheadline).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(recipe.name).font(.system(size: 15, weight: .semibold)).lineLimit(2)
+                Text(meta).font(.system(size: 13)).foregroundStyle(.secondary)
                 if !readiness.dots.isEmpty { IngredientTrace(dots: readiness.dots) }
-                if !readiness.missing.isEmpty {
-                    Text("Eksik: " + readiness.missing.map { TurkishText.fold($0.name) }.joined(separator: ", "))
-                        .font(.footnote)
+                if let missing = MissingLine.text(readiness.missing.map(\.name)) {
+                    Text(missing)
+                        .font(.system(size: 13))
                         .foregroundStyle(Palette.sumak)
+                        .lineLimit(2)
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
+    }
+}
+
+/// The row's short "Eksik: …" line: the first names, then how many more.
+nonisolated enum MissingLine {
+    static let shown = 4
+
+    static func text(_ names: [String]) -> String? {
+        guard !names.isEmpty else { return nil }
+        let first = names.prefix(shown).map { TurkishText.fold($0) }.joined(separator: ", ")
+        let rest = names.count - shown
+        return rest > 0 ? "Eksik: \(first) +\(rest) daha" : "Eksik: \(first)"
     }
 }
