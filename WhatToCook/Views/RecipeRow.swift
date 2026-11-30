@@ -16,7 +16,7 @@ struct RecipeRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            RecipePhoto(url: imageURL, maxPixels: 132, version: imageVersion)
+            RecipePhoto(url: imageURL, placeholder: recipe.type.symbol, maxPixels: 132, version: imageVersion)
                 .frame(width: 44, height: 44)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator, lineWidth: 1))

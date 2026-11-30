@@ -49,7 +49,7 @@ struct RecipeDetail: View {
 
     @ViewBuilder private var facts: some View {
         let items: [(String, String)] = [
-            ("fork.knife", recipe.type.title),
+            (recipe.type.symbol, recipe.type.title),
             recipe.servings.map { ("person.2", "\($0) kişilik") },
             recipe.minutes.map { ("clock", "\($0) dk") },
         ].compactMap { $0 }

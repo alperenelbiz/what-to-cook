@@ -180,22 +180,13 @@ private struct Sidebar: View {
                 .tag(SidebarItem.pantry)
             Section("Tür") {
                 ForEach(RecipeType.allCases, id: \.self) { type in
-                    Label(type.title, systemImage: Self.symbol(type))
+                    Label(type.title, systemImage: type.symbol)
                         .badge(recipes.filter { $0.type == type }.count)
                         .tag(SidebarItem.type(type))
                 }
             }
         }
         .listStyle(.sidebar)
-    }
-
-    private static func symbol(_ type: RecipeType) -> String {
-        switch type {
-        case .starter: "fork.knife"
-        case .main: "frying.pan"
-        case .salad: "leaf"
-        case .soup, .dessert, .breakfast, .other: "fork.knife"
-        }
     }
 }
 

@@ -1,9 +1,11 @@
 import SwiftUI
 import ImageIO
 
-/// A recipe photo, or the `fork.knife` placeholder when there is none or the file is missing or unreadable.
+/// A recipe photo, or the placeholder symbol (the recipe type's) when there is none or the file is missing or unreadable.
 struct RecipePhoto: View {
     let url: URL?
+    /// Shown while there is no picture.
+    var placeholder = "fork.knife"
     /// Longest edge in pixels the picture is decoded at.
     let maxPixels: Int
     /// `AppModel.imageVersion`: the picture is loaded again when it changes (the file name stays the same).
@@ -16,7 +18,7 @@ struct RecipePhoto: View {
             if let picture {
                 picture.resizable().scaledToFill()
             } else {
-                Image(systemName: "fork.knife").foregroundStyle(.secondary)
+                Image(systemName: placeholder).foregroundStyle(.secondary)
             }
         }
         .task(id: Key(url: url, version: version)) {
