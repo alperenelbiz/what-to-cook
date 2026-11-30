@@ -143,9 +143,6 @@ private struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
-        #if DEBUG && os(macOS)
-        .capturableSidebar()
-        #endif
     }
 
     private static func symbol(_ type: RecipeType) -> String {

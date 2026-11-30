@@ -17,7 +17,10 @@ struct RecipePhoto: View {
                 Image(systemName: "fork.knife").foregroundStyle(.secondary)
             }
         }
-        .task(id: url) { picture = await Self.load(url, maxPixels: maxPixels) }
+        .task(id: url) {
+            picture = nil
+            picture = await Self.load(url, maxPixels: maxPixels)
+        }
     }
 
     private nonisolated static func load(_ url: URL?, maxPixels: Int) async -> Image? {

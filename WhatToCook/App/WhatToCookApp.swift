@@ -15,12 +15,7 @@ struct WhatToCookApp: App {
             if let session {
                 RootView()
                     .environment(session)
-                    .task {
-                        await session.start()
-                        #if DEBUG && os(macOS)
-                        await DebugSnapshot.runIfAsked(LaunchOptions(arguments: CommandLine.arguments))
-                        #endif
-                    }
+                    .task { await session.start() }
             }
         }
         #if os(macOS)

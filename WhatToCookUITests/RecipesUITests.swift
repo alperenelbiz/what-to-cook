@@ -20,6 +20,13 @@ final class RecipesUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Biraz eksik"].exists)
         XCTAssertFalse(app.staticTexts["Alışveriş gerek"].exists)
 
+        // Rows: meta without kcal, trace label, and the "Eksik:" line.
+        XCTAssertTrue(app.staticTexts["Çorba · 35 dk"].exists)
+        XCTAssertTrue(app.staticTexts["Ara sıcak · 40 dk"].exists)
+        XCTAssertTrue(app.staticTexts["Eksik: maydanoz, taze soğan"].exists)
+        XCTAssertTrue(app.otherElements["4 malzemenin 2 tanesi evde"].exists)
+        XCTAssertTrue(app.otherElements["2 malzemenin 2 tanesi evde"].exists)
+
         let row = app.staticTexts["Mercimek köftesi"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.click()

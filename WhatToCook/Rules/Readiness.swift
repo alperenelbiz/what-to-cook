@@ -33,7 +33,29 @@ nonisolated struct RecipeReadiness: Equatable, Sendable {
     var section: ReadinessSection { .of(missingCount: missing.count) }
 }
 
+/// A recipe's ingredient lines by group (recipe page). Same rules as `Readiness.of`: a line whose ingredient is
+/// missing from the pantry (no entry counts as missing) is `missing`, one that is present is `have`, one with no link,
+/// an unknown id or a deleted ingredient is `unlinked`. Every line is in exactly one group, in recipe order.
+nonisolated struct LineGroups: Equatable, Sendable {
+    var missing: [IngredientLine] = []
+    var have: [IngredientLine] = []
+    var unlinked: [IngredientLine] = []
+}
+
 nonisolated enum Readiness {
+    static func lineGroups(_ recipe: Recipe, ingredients: [String: Ingredient],
+                           pantry: [String: PantryEntry]) -> LineGroups {
+        var groups = LineGroups()
+        for line in recipe.lines {
+            guard let id = line.ingredientId, let ingredient = ingredients[id], !ingredient.deleted else {
+                groups.unlinked.append(line)
+                continue
+            }
+            if pantry[id]?.present ?? false { groups.have.append(line) } else { groups.missing.append(line) }
+        }
+        return groups
+    }
+
     static func of(_ recipe: Recipe, ingredients: [String: Ingredient],
                    pantry: [String: PantryEntry]) -> RecipeReadiness {
         var seen = Set<String>()

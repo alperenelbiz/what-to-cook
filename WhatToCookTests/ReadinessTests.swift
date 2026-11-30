@@ -31,6 +31,25 @@ struct ReadinessTests {
         #expect(ReadinessSection.needsShopping.title == "Alışveriş gerek")
     }
 
+    @Test func lineGroupsFollowTheRules() {
+        let ings = ["onion": ing("onion"), "rice": ing("rice"), "gone": ing("gone", deleted: true)]
+        let r = Recipe(id: "r", name: "Pilav", type: .main, lines: [
+            IngredientLine(text: "1 soğan", ingredientId: "onion"),
+            IngredientLine(text: "2 soğan", ingredientId: "onion"),
+            IngredientLine(text: "pirinç", ingredientId: "rice"),
+            IngredientLine(text: "su"),
+            IngredientLine(text: "silinmiş", ingredientId: "gone"),
+            IngredientLine(text: "bilinmeyen", ingredientId: "nope"),
+        ], created: day, updated: day)
+        let p = pantry(["rice"])
+        let groups = Readiness.lineGroups(r, ingredients: ings, pantry: p)
+        #expect(groups.missing.map(\.text) == ["1 soğan", "2 soğan"])
+        #expect(groups.have.map(\.text) == ["pirinç"])
+        #expect(groups.unlinked.map(\.text) == ["su", "silinmiş", "bilinmeyen"])
+        // Two lines, one ingredient: the page header counts ingredients, like the row's "Eksik:" list.
+        #expect(Readiness.of(r, ingredients: ings, pantry: p).missing.count == 1)
+    }
+
     @Test func duplicateLinkCountsOnce() {
         let ings = ["onion": ing("onion"), "rice": ing("rice")]
         let r = recipe("r", "Pilav", links: ["onion", "onion", "rice"])

@@ -6,20 +6,12 @@ struct RecipeDetail: View {
     let model: AppModel
     @Environment(\.openURL) private var openURL
 
-    private var missingLines: [IngredientLine] { lines { !$0.present } }
-    private var haveLines: [IngredientLine] { lines { $0.present } }
-    private var unlinkedLines: [IngredientLine] {
-        recipe.lines.filter { line in
-            guard let id = line.ingredientId, let ingredient = model.ingredients[id] else { return true }
-            return ingredient.deleted
-        }
+    private var groups: LineGroups {
+        Readiness.lineGroups(recipe, ingredients: model.ingredients, pantry: model.pantry)
     }
-
-    private func lines(_ keep: (PantryEntry) -> Bool) -> [IngredientLine] {
-        recipe.lines.filter { line in
-            guard let id = line.ingredientId, let ingredient = model.ingredients[id], !ingredient.deleted else { return false }
-            return keep(model.pantry[id] ?? PantryEntry(present: false, changed: .distantPast))
-        }
+    /// Distinct missing ingredients: the same count and names as the row's "Eksik:" line.
+    private var missingCount: Int {
+        Readiness.of(recipe, ingredients: model.ingredients, pantry: model.pantry).missing.count
     }
 
     var body: some View {
@@ -90,14 +82,17 @@ struct RecipeDetail: View {
     // MARK: Ingredients
 
     @ViewBuilder private var ingredientGroups: some View {
-        if !missingLines.isEmpty {
-            group("Eksik · \(missingLines.count)", symbol: "circle.dashed", tint: Palette.sumak, lines: missingLines)
+        let g = groups
+        let have = Readiness.of(recipe, ingredients: model.ingredients, pantry: model.pantry)
+            .dots.filter(\.present).count
+        if !g.missing.isEmpty {
+            group("Eksik · \(missingCount)", symbol: "circle.dashed", tint: Palette.sumak, lines: g.missing)
         }
-        if !haveLines.isEmpty {
-            group("Evde var · \(haveLines.count)", symbol: "checkmark.circle", tint: Palette.zeytin, lines: haveLines)
+        if !g.have.isEmpty {
+            group("Evde var · \(have)", symbol: "checkmark.circle", tint: Palette.zeytin, lines: g.have)
         }
-        if !unlinkedLines.isEmpty {
-            group("Bağlı değil · \(unlinkedLines.count)", symbol: "link", tint: .secondary, lines: unlinkedLines)
+        if !g.unlinked.isEmpty {
+            group("Bağlı değil · \(g.unlinked.count)", symbol: "link", tint: .secondary, lines: g.unlinked)
         }
     }
 
