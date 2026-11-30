@@ -42,6 +42,28 @@ final class AppModel {
         message = "Değişiklik kaydedilemedi: \(error.localizedDescription)"
     }
 
+    /// Recipe ids with a queued or running save or delete: memory is the truth for them until the last job ends.
+    @ObservationIgnored private var pendingRecipes: [String: Int] = [:]
+
+    private func beginRecipeJob(_ id: String) { pendingRecipes[id, default: 0] += 1 }
+    private func endRecipeJob(_ id: String) {
+        let left = (pendingRecipes[id] ?? 1) - 1
+        pendingRecipes[id] = left > 0 ? left : nil
+    }
+
+    /// Entry-level merge: an edit made after the file was read has a later `changed` and survives; real changes from
+    /// disk still arrive. An own write echoed back is harmless.
+    private func mergeIngredients(_ file: IngredientsFile) {
+        ingredientsFileInfo = file
+        let disk = Dictionary(file.ingredients.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        ingredients = EntryMerge.merge(ingredients, disk)
+    }
+
+    private func mergePantry(_ file: PantryFile) {
+        pantryFileInfo = file
+        pantry = EntryMerge.merge(pantry, file.items)
+    }
+
     /// Blocks an edit of a read-only file and says why.
     private func isBlocked(_ path: String) -> Bool {
         guard let reason = readOnly[path] else { return false }
@@ -58,11 +80,12 @@ final class AppModel {
     private func reload() async {
         do {
             let snapshot = try await store.load()
-            ingredientsFileInfo = snapshot.ingredients
-            pantryFileInfo = snapshot.pantry
-            ingredients = Dictionary(snapshot.ingredients.ingredients.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-            pantry = snapshot.pantry.items
-            recipes = snapshot.recipes
+            mergeIngredients(snapshot.ingredients)
+            mergePantry(snapshot.pantry)
+            // Recipes with a queued job keep the memory version (a pending delete stays deleted).
+            var merged = snapshot.recipes.filter { pendingRecipes[$0.key] == nil }
+            for id in pendingRecipes.keys { merged[id] = recipes[id] }
+            recipes = merged
             readOnly = snapshot.readOnly
             // Only the load that settled a conflict reports it; a later empty list must not hide the notice.
             if let path = snapshot.conflictBackups.first {
@@ -96,17 +119,18 @@ final class AppModel {
         await savePantry()
     }
 
-    private func savePantry() async {
+    @discardableResult
+    private func savePantry() async -> Bool {
         await serial {
             var file = self.pantryFileInfo
             file.items = self.pantry
             do {
-                let merged = try await self.store.savePantry(file)
-                self.pantryFileInfo = merged
-                self.pantry = merged.items
+                self.mergePantry(try await self.store.savePantry(file))
+                return true
             } catch {
-                self.fail(error)
                 await self.reload()
+                self.fail(error)
+                return false
             }
         }
     }
@@ -127,7 +151,11 @@ final class AppModel {
         }
         let ingredient = Ingredient(id: UUID().uuidString.lowercased(), name: trimmed, category: category, changed: now())
         ingredients[ingredient.id] = ingredient
-        await saveIngredients()
+        guard await saveIngredients() else {
+            // Never saved: the caller must not hold an id that does not exist.
+            ingredients[ingredient.id] = nil
+            return nil
+        }
         return ingredient
     }
 
@@ -151,17 +179,18 @@ final class AppModel {
         return []
     }
 
-    private func saveIngredients() async {
+    @discardableResult
+    private func saveIngredients() async -> Bool {
         await serial {
             var file = self.ingredientsFileInfo
             file.ingredients = Array(self.ingredients.values)
             do {
-                let merged = try await self.store.saveIngredients(file)
-                self.ingredientsFileInfo = merged
-                self.ingredients = Dictionary(merged.ingredients.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+                self.mergeIngredients(try await self.store.saveIngredients(file))
+                return true
             } catch {
-                self.fail(error)
                 await self.reload()
+                self.fail(error)
+                return false
             }
         }
     }
@@ -175,17 +204,22 @@ final class AppModel {
         recipe.updated = now()
         recipes[recipe.id] = recipe
         let toSave = recipe
+        beginRecipeJob(recipe.id)
         await serial {
             var recipe = toSave
             do {
                 if let photo {
                     recipe.image = try await self.store.saveImage(photo, recipeId: recipe.id)
+                    // Memory was set before queueing; only the photo name is new (unless the recipe is gone meanwhile).
+                    if self.recipes[recipe.id] != nil { self.recipes[recipe.id]?.image = recipe.image }
                 }
                 try await self.store.saveRecipe(recipe)
-                self.recipes[recipe.id] = recipe
+                self.endRecipeJob(recipe.id)
             } catch {
-                self.fail(error)
+                // A failed job stops pinning memory, so the reload brings back what is really on disk.
+                self.endRecipeJob(recipe.id)
                 await self.reload()
+                self.fail(error)
             }
         }
     }
@@ -193,12 +227,15 @@ final class AppModel {
     func deleteRecipe(_ id: String) async {
         guard !isBlocked(FolderLayout.recipePath(id)) else { return }
         recipes[id] = nil
+        beginRecipeJob(id)
         await serial {
             do {
                 try await self.store.deleteRecipe(id: id)
+                self.endRecipeJob(id)
             } catch {
-                self.fail(error)
+                self.endRecipeJob(id)
                 await self.reload()
+                self.fail(error)
             }
         }
     }

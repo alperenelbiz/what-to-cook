@@ -11,6 +11,10 @@ actor FakeStore: RecipeStore {
     var deletedRecipes: [String] = []
     var images: [String: Data] = [:]
     var failSaves = false
+    /// "pantry" or "recipe": the next such save waits until `release()`.
+    var holdNext: String?
+    var held: [CheckedContinuation<Void, Never>] = []
+    var loadOverride: StoreSnapshot?
 
     init(_ snapshot: StoreSnapshot = StoreSnapshot()) { self.snapshot = snapshot }
 
@@ -18,7 +22,21 @@ actor FakeStore: RecipeStore {
 
     func setFailSaves(_ value: Bool) { failSaves = value }
 
-    func load() async throws -> StoreSnapshot { snapshot }
+    func load() async throws -> StoreSnapshot {
+        if let stale = loadOverride { loadOverride = nil; return stale }
+        return snapshot
+    }
+
+    func hold(_ kind: String) { holdNext = kind }
+    func setLoadOverride(_ value: StoreSnapshot) { loadOverride = value }
+    var heldCount: Int { held.count }
+    func release() { let all = held; held = []; all.forEach { $0.resume() } }
+
+    private func holdIfAsked(_ kind: String) async {
+        guard holdNext == kind else { return }
+        holdNext = nil
+        await withCheckedContinuation { held.append($0) }
+    }
 
     func saveIngredients(_ file: IngredientsFile) async throws -> IngredientsFile {
         if failSaves { throw Failure() }
@@ -26,11 +44,13 @@ actor FakeStore: RecipeStore {
     }
 
     func savePantry(_ file: PantryFile) async throws -> PantryFile {
+        await holdIfAsked("pantry")
         if failSaves { throw Failure() }
         pantrySaves.append(file); snapshot.pantry = file; return file
     }
 
     func saveRecipe(_ recipe: Recipe) async throws {
+        await holdIfAsked("recipe")
         if failSaves { throw Failure() }
         recipeSaves.append(recipe); snapshot.recipes[recipe.id] = recipe
     }
@@ -153,6 +173,64 @@ struct AppModelTests {
         await store.setSnapshot(StoreSnapshot())
         await model.load()
         #expect(model.message?.contains("recipes/r.conflict-1.json") == true)
+    }
+
+    private func waitUntil(_ condition: @MainActor () async -> Bool) async {
+        for _ in 0..<2000 {
+            if await condition() { return }
+            await Task.yield()
+        }
+        Issue.record("condition not reached")
+    }
+
+    @Test func toggleDuringInFlightSaveSurvives() async {
+        let (model, store) = await model(StoreSnapshot())
+        await store.hold("pantry")
+        let a = Task { await model.setPresent("a", true) }
+        await waitUntil { await store.heldCount == 1 }
+        let b = Task { await model.setPresent("b", true) }
+        await waitUntil { model.pantry["b"] != nil }
+        await store.release()
+        await a.value; await b.value
+        #expect(model.pantry["a"]?.present == true)
+        #expect(model.pantry["b"]?.present == true)
+        let last = await store.pantrySaves.last
+        #expect(last?.items["a"]?.present == true)
+        #expect(last?.items["b"]?.present == true)
+    }
+
+    @Test func reloadDuringEditKeepsEdit() async {
+        let (model, store) = await model(StoreSnapshot())
+        await store.hold("pantry")
+        let edit = Task { await model.setPresent("b", true) }
+        await waitUntil { await store.heldCount == 1 }
+        await store.setLoadOverride(StoreSnapshot())
+        let reload = Task { await model.load() }
+        await store.release()
+        await edit.value; await reload.value
+        #expect(model.pantry["b"]?.present == true)
+    }
+
+    @Test func saveThenDeleteStaysDeleted() async {
+        let (model, store) = await model(StoreSnapshot())
+        await store.hold("recipe")
+        let save = Task { await model.save(recipe("r"), photo: nil) }
+        await waitUntil { await store.heldCount == 1 }
+        let delete = Task { await model.deleteRecipe("r") }
+        await waitUntil { model.recipes["r"] == nil }
+        await store.release()
+        await save.value; await delete.value
+        #expect(model.recipes["r"] == nil)
+        #expect(await store.snapshot.recipes["r"] == nil)
+    }
+
+    @Test func addIngredientFailedSaveReturnsNil() async {
+        let (model, store) = await model(StoreSnapshot())
+        await store.setFailSaves(true)
+        let added = await model.addIngredient(name: "Dereotu", category: .vegetable)
+        #expect(added == nil)
+        #expect(model.ingredients.isEmpty)
+        #expect(model.message?.hasPrefix("Değişiklik kaydedilemedi: ") == true)
     }
 
     @Test func deleteRecipeRemovesIt() async {
