@@ -54,6 +54,12 @@ struct WhatToCookApp: App {
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
         default: break
         }
+        if let size = LaunchOptions(arguments: CommandLine.arguments).windowSize {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else { return }
+                window.setFrame(NSRect(origin: window.frame.origin, size: size), display: true)
+            }
+        }
         #endif
     }
 

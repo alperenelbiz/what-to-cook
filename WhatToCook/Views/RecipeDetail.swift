@@ -1,7 +1,9 @@
 import SwiftUI
 import QuickLook
 
-/// The recipe page: photo, facts, nutrition, ingredient groups and steps (DESIGN.md, Mac detail).
+/// The recipe page, layout A (2026-11-30): a side column with the photo, title, nutrition label and
+/// the ingredient checklist; the steps are the main read beside it, in the cookbook serif (New York).
+/// The one bold element is the nutrition label, drawn like the one on food packaging.
 struct RecipeDetail: View {
     let recipe: Recipe
     let model: AppModel
@@ -12,193 +14,262 @@ struct RecipeDetail: View {
     private var groups: LineGroups {
         Readiness.lineGroups(recipe, ingredients: model.ingredients, pantry: model.pantry)
     }
-    /// Distinct missing ingredients: the same count and names as the row's "Eksik:" line.
-    private var missingCount: Int {
-        Readiness.of(recipe, ingredients: model.ingredients, pantry: model.pantry).missing.count
+    private var readiness: RecipeReadiness {
+        Readiness.of(recipe, ingredients: model.ingredients, pantry: model.pantry)
     }
 
+    static let sideWidth: CGFloat = 340
+    /// Below this pane width the side column goes on top of the steps.
+    static let twoColumnWidth: CGFloat = 820
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if let image = recipe.image {
-                    let url = model.imageURL(image)
-                    Button {
-                        if FileManager.default.fileExists(atPath: url.path) { fullPhoto = url }
-                    } label: {
-                        RecipePhoto(url: url, maxPixels: 1600, version: model.imageVersion(recipe.id))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 240)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        GeometryReader { proxy in
+            ScrollView {
+                if proxy.size.width >= Self.twoColumnWidth {
+                    HStack(alignment: .top, spacing: 0) {
+                        side
+                            .frame(width: Self.sideWidth)
+                            .padding(20)
+                            .background(.fill.quinary, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                            .padding(.leading, 20)
+                            .padding(.vertical, 20)
+                        main
+                            .frame(maxWidth: 760, alignment: .leading)
+                            .padding(.horizontal, 40)
+                            .padding(.vertical, 32)
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(.plain)
-                    .help("Fotoğrafın tamamını göster")
-                    .accessibilityLabel("Fotoğrafın tamamını göster")
-                    .accessibilityIdentifier("recipe-photo")
+                } else {
+                    VStack(alignment: .leading, spacing: 28) {
+                        side.frame(maxWidth: 560, alignment: .leading)
+                        main
+                    }
+                    .padding(28)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Text(recipe.name).font(.largeTitle.bold())
-                facts
-                nutrition
-                ingredientColumns
-                // Steps, note and source read as text: a comfortable line length, not the whole pane.
-                VStack(alignment: .leading, spacing: 20) { stepsAndMore }
-                    .frame(maxWidth: 760, alignment: .leading)
             }
-            .padding(32)
         }
         .quickLookPreview($fullPhoto)
     }
 
-    // MARK: Facts
+    // MARK: Side column
 
-    @ViewBuilder private var facts: some View {
+    private var side: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            if let image = recipe.image { photo(model.imageURL(image)) }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(recipe.name)
+                    .font(.system(size: 26, weight: .bold, design: .serif))
+                    .fixedSize(horizontal: false, vertical: true)
+                facts
+            }
+            if let label = NutritionLabel(recipe.nutrition) { label }
+            ingredients
+        }
+    }
+
+    private func photo(_ url: URL) -> some View {
+        Button {
+            if FileManager.default.fileExists(atPath: url.path) { fullPhoto = url }
+        } label: {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .aspectRatio(4 / 3, contentMode: .fit)
+                .overlay { RecipePhoto(url: url, maxPixels: 1200, version: model.imageVersion(recipe.id)) }
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help("Fotoğrafın tamamını göster")
+        .accessibilityLabel("Fotoğrafın tamamını göster")
+        .accessibilityIdentifier("recipe-photo")
+    }
+
+    private var facts: some View {
         let items: [(String, String)] = [
             (recipe.type.symbol, recipe.type.title),
             recipe.servings.map { ("person.2", "\($0) kişilik") },
             recipe.minutes.map { ("clock", "\($0) dk") },
         ].compactMap { $0 }
-        HStack(spacing: 18) {
+        return HStack(spacing: 14) {
             ForEach(items, id: \.0) { symbol, text in
-                Label(text, systemImage: symbol).monospacedDigit().lineLimit(1).fixedSize()
+                Label(text, systemImage: symbol).lineLimit(1).fixedSize()
             }
         }
-        .font(.subheadline)
+        .font(.system(size: 12.5))
         .foregroundStyle(.secondary)
     }
 
-    /// Nutrition per serving as pills: kcal leads (pul biber wash), the three macros follow.
-    @ViewBuilder private var nutrition: some View {
-        if let n = recipe.nutrition, n.kcal != nil || n.protein != nil || n.carbs != nil || n.fat != nil {
-            let pills: [NutritionPill] = [
-                n.kcal.flatMap(NumberText.whole).map { NutritionPill(value: $0, unit: "kcal", label: nil, lead: true) },
-                n.protein.flatMap(NumberText.whole).map { NutritionPill(value: $0, unit: "g", label: "protein", lead: false) },
-                n.carbs.flatMap(NumberText.whole).map { NutritionPill(value: $0, unit: "g", label: "karbonhidrat", lead: false) },
-                n.fat.flatMap(NumberText.whole).map { NutritionPill(value: $0, unit: "g", label: "yağ", lead: false) },
-            ].compactMap { $0 }
-            VStack(alignment: .leading, spacing: 8) {
-                FlowLayout(spacing: 10) { ForEach(pills) { $0 } }
-                Text("Porsiyon başına").font(.footnote).foregroundStyle(.secondary)
+    /// A tight checklist: missing first (sumak ring), then at home (zeytin dot, quieter), then unlinked lines.
+    @ViewBuilder private var ingredients: some View {
+        let g = groups
+        let have = readiness.dots.filter(\.present).count
+        VStack(alignment: .leading, spacing: 14) {
+            if !g.missing.isEmpty {
+                checklist("Eksik", count: readiness.missing.count, tint: Palette.sumak, mark: .ring, lines: g.missing)
+            }
+            if !g.have.isEmpty {
+                checklist("Evde var", count: have, tint: Palette.zeytin, mark: .dot, lines: g.have)
+            }
+            if !g.unlinked.isEmpty {
+                checklist("Bağlı değil", count: g.unlinked.count, tint: .secondary, mark: .link, lines: g.unlinked)
+            }
+        }
+    }
+
+    private enum Mark { case ring, dot, link }
+
+    private func checklist(_ title: String, count: Int, tint: Color, mark: Mark, lines: [IngredientLine]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(tint)
+                Spacer()
+                Text("\(count)").font(.system(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(.tertiary)
             }
             .accessibilityElement(children: .combine)
-        }
-    }
-
-    // MARK: Ingredients
-
-    /// Eksik and Evde var side by side (2026-11-30); one under the other when the pane is narrow.
-    /// Lines with no linked ingredient follow below, quieter.
-    @ViewBuilder private var ingredientColumns: some View {
-        let g = groups
-        let have = Readiness.of(recipe, ingredients: model.ingredients, pantry: model.pantry)
-            .dots.filter(\.present).count
-        let missing = group("Eksik · \(missingCount)", symbol: "circle.dashed", tint: Palette.sumak,
-                            lines: g.missing, empty: "Eksik yok, hepsi evde.")
-        let home = group("Evde var · \(have)", symbol: "checkmark.circle", tint: Palette.zeytin,
-                         lines: g.have, empty: "Henüz hiçbiri evde yok.")
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 20) {
-                missing.frame(minWidth: 260, maxWidth: .infinity, alignment: .topLeading)
-                home.frame(minWidth: 260, maxWidth: .infinity, alignment: .topLeading)
-            }
-            VStack(alignment: .leading, spacing: 20) { missing; home }
-        }
-        if !g.unlinked.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Bağlı değil · \(g.unlinked.count)", systemImage: "link")
-                    .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                Text(g.unlinked.map(\.text).joined(separator: " · "))
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func group(_ title: String, symbol: String, tint: Color, lines: [IngredientLine],
-                       empty: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(tint)
-                .monospacedDigit()
-            VStack(alignment: .leading, spacing: 0) {
-                if lines.isEmpty {
-                    Text(empty).foregroundStyle(.secondary).padding(14)
+            .accessibilityLabel("\(title) · \(count)")
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .firstTextBaseline, spacing: 9) {
+                    markView(mark, tint: tint)
+                    Text(line.text)
+                        .font(.system(size: 13))
+                        .foregroundStyle(mark == .ring ? Color.primary : Color.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                    if index > 0 { Divider().padding(.leading, 40) }
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Image(systemName: symbol).foregroundStyle(tint)
-                        Text(line.text).fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    @ViewBuilder private func markView(_ mark: Mark, tint: Color) -> some View {
+        switch mark {
+        case .ring: Circle().strokeBorder(tint, lineWidth: 1.6).frame(width: 9, height: 9)
+        case .dot: Circle().fill(tint).frame(width: 9, height: 9)
+        case .link: Image(systemName: "link").font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 9)
+        }
+    }
+
+    // MARK: Main column: steps, note, source
+
+    private var main: some View {
+        VStack(alignment: .leading, spacing: 26) {
+            if !recipe.steps.isEmpty {
+                VStack(alignment: .leading, spacing: 22) {
+                    Text("Yapılışı").font(.system(size: 22, weight: .bold, design: .serif))
+                    ForEach(Array(recipe.steps.enumerated()), id: \.offset) { index, step in
+                        StepView(number: index + 1, text: step)
                     }
-                    .padding(.vertical, 9)
-                    .padding(.horizontal, 14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(tint.opacity(0.18), lineWidth: 1))
-        }
-    }
-
-    // MARK: Steps, note, source
-
-    @ViewBuilder private var stepsAndMore: some View {
-        if !recipe.steps.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Yapılışı").font(.headline)
-                ForEach(Array(recipe.steps.enumerated()), id: \.offset) { index, step in
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text("\(index + 1)")
-                            .font(.footnote.weight(.semibold)).monospacedDigit()
-                            .frame(width: 24, height: 24)
-                            .background(.fill.tertiary, in: Circle())
-                        Text(step)
+            if let note = recipe.note, !note.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Divider().padding(.bottom, 8)
+                    Text("Not").font(.system(size: 16, weight: .bold, design: .serif))
+                    Text(note)
+                        .font(.system(size: 15, design: .serif).italic())
+                        .lineSpacing(4)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let source = recipe.source, !source.text.isEmpty {
+                HStack(spacing: 4) {
+                    Text("Kaynak:")
+                    if source.kind == .url, let url = URL(string: source.text), url.scheme?.hasPrefix("http") == true {
+                        Button(source.text) { openURL(url) }.buttonStyle(.plain).foregroundStyle(Palette.pulbiber)
+                    } else {
+                        Text(source.text)
                     }
-                    .accessibilityElement(children: .combine)
                 }
-            }
-        }
-        if let note = recipe.note, !note.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Not").font(.headline)
-                Text(note).foregroundStyle(.secondary)
-            }
-        }
-        if let source = recipe.source, !source.text.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Kaynak").font(.headline)
-                if source.kind == .url, let url = URL(string: source.text), url.scheme?.hasPrefix("http") == true {
-                    Button(source.text) { openURL(url) }.buttonStyle(.plain).foregroundStyle(Palette.pulbiber)
-                } else {
-                    Text(source.text).foregroundStyle(.secondary)
-                }
+                .font(.system(size: 12))
+                .foregroundStyle(.tertiary)
             }
         }
     }
 }
 
-/// One nutrition value as a capsule: the number large, its unit and name small. The kcal pill leads in pul biber.
-private struct NutritionPill: View, Identifiable {
-    let value: String
-    let unit: String
-    let label: String?
-    let lead: Bool
-    var id: String { label ?? unit }
+/// One step: a large serif number, a bold lead (the text before the first ":" when it is short), the rest.
+private struct StepView: View {
+    let number: Int
+    let text: String
+
+    private var parts: (lead: String?, body: String) {
+        if let colon = text.firstIndex(of: ":"), text.distance(from: text.startIndex, to: colon) <= 40 {
+            let lead = String(text[..<colon]).trimmingCharacters(in: .whitespaces)
+            let body = String(text[text.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+            if !lead.isEmpty, !body.isEmpty { return (lead, body) }
+        }
+        return (nil, text)
+    }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(value).font(.system(size: lead ? 22 : 17, weight: .bold)).monospacedDigit()
-                .foregroundStyle(lead ? Palette.pulbiber : Color.primary)
-            Text(unit).font(.system(size: 13, weight: .semibold)).foregroundStyle(lead ? Palette.pulbiber : Color.secondary)
-            if let label {
-                Text(label).font(.system(size: 13)).foregroundStyle(.secondary)
+        let p = parts
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Text("\(number)")
+                .font(.system(size: 28, weight: .bold, design: .serif))
+                .monospacedDigit()
+                .foregroundStyle(Palette.pulbiber)
+                .frame(width: 30, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                if let lead = p.lead {
+                    Text(lead).font(.system(size: 17, weight: .bold, design: .serif))
+                }
+                Text(p.body)
+                    .font(.system(size: 16, design: .serif))
+                    .lineSpacing(5)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .lineLimit(1)
-        .fixedSize()
-        .padding(.horizontal, 16)
-        .padding(.vertical, lead ? 10 : 9)
-        .background(lead ? AnyShapeStyle(Palette.pulbiberWash) : AnyShapeStyle(.fill.tertiary), in: Capsule())
-        .overlay(Capsule().strokeBorder(lead ? Palette.pulbiber.opacity(0.35) : Color.primary.opacity(0.08), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Nutrition per serving as a packaging label: a heavy rule under the caption, four equal cells in a fixed
+/// order (kcal larger, in pul biber). Nil when the recipe has no nutrition.
+struct NutritionLabel: View {
+    let cells: [(value: String, unit: String)]
+
+    init?(_ nutrition: Nutrition?) {
+        guard let n = nutrition else { return nil }
+        let all: [(Double?, String)] = [(n.kcal, "kcal"), (n.protein, "g protein"), (n.carbs, "g karb."), (n.fat, "g yağ")]
+        guard all.contains(where: { $0.0 != nil }) else { return nil }
+        cells = all.map { value, unit in (value.flatMap(NumberText.whole) ?? "–", unit) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Besin değeri").font(.system(size: 13, weight: .bold))
+                Spacer()
+                Text("1 porsiyon").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 7)
+            .padding(.bottom, 6)
+            Rectangle().fill(.primary).frame(height: 4)
+            HStack(spacing: 0) {
+                ForEach(Array(cells.enumerated()), id: \.offset) { index, cell in
+                    if index > 0 { Rectangle().fill(.separator).frame(width: 1) }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(cell.value)
+                            .font(.system(size: index == 0 ? 25 : 20, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(index == 0 ? Palette.pulbiber : Color.primary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        Text(cell.unit).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 9)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.85), lineWidth: 1.5))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Besin değeri, 1 porsiyon: " + cells.map { "\($0.value) \($0.unit)" }.joined(separator: ", "))
     }
 }
