@@ -84,7 +84,8 @@ struct AppModelShoppingTests {
             ingredients: IngredientsFile(ingredients: [ingredient("a", "Maydanoz"), ingredient("b", "Dereotu")]),
             pantry: PantryFile(items: ["a": before]),
             shopping: shopping([item("a", ingredientId: "a", text: "Maydanoz", recipeIds: ["r"]),
-                                item("b", ingredientId: "b", text: "Dereotu")]))
+                                item("b", ingredientId: "b", text: "Dereotu")]),
+            recipes: ["r": recipe("r", uses: ["a"])])
         let (model, store) = await model(snapshot)
         await model.check("a")
         await model.undoCheck()
@@ -157,13 +158,48 @@ struct AppModelShoppingTests {
             ingredients: IngredientsFile(ingredients: [ingredient("a", "Maydanoz"), ingredient("b", "Dereotu")]),
             shopping: shopping([item("a", ingredientId: "a", text: "Maydanoz"),
                                 item("b", ingredientId: "b", text: "Dereotu")]))
-        let (model, _) = await model(snapshot, undoWindow: .milliseconds(400))
+        let sleeper = ManualSleeper()
+        let store = FakeStore(snapshot)
+        let model = AppModel(store: store, now: { Self.now }, undoSleep: sleeper.sleep)
+        await model.load()
         await model.check("a")
-        try? await Task.sleep(for: .milliseconds(250))
+        await waitUntil { sleeper.started == 1 }
         await model.check("b")
-        // The first window has ended; the bar is the second check's.
-        try? await Task.sleep(for: .milliseconds(250))
+        // The newer check cancels the older window's timer.
+        await waitUntil { sleeper.started == 2 }
+        await waitUntil { sleeper.isCancelled(0) }
+        #expect(sleeper.isCancelled(0))
         #expect(model.pendingUndo?.itemId == "b")
+        // The newer window ends: its bar goes.
+        sleeper.finish(1)
+        await waitUntil { model.pendingUndo == nil }
+        #expect(model.pendingUndo == nil)
+    }
+
+    @Test func reAddKeepsUnknownKeysOfRemovedItem() async {
+        let snapshot = StoreSnapshot(
+            ingredients: IngredientsFile(ingredients: [ingredient("a", "Maydanoz")]),
+            shopping: shopping([ShoppingItem(id: "a", ingredientId: "a", text: "Maydanoz", changed: Self.earlier,
+                                             removed: true, extra: ["future": .string("x")])]))
+        let (model, store) = await model(snapshot)
+        #expect(await model.addToList(ingredientId: "a"))
+        #expect(model.shopping["a"]?.removed == false)
+        #expect(model.shopping["a"]?.extra == ["future": .string("x")])
+        #expect(await store.shoppingSaves.last?.items.first { $0.id == "a" }?.extra == ["future": .string("x")])
+    }
+
+    @Test func undoDropsDeletedRecipeIds() async {
+        let snapshot = StoreSnapshot(
+            ingredients: IngredientsFile(ingredients: [ingredient("a", "Maydanoz")]),
+            shopping: shopping([item("a", ingredientId: "a", text: "Maydanoz", recipeIds: ["r", "s"])]),
+            recipes: ["r": recipe("r", uses: ["a"]), "s": recipe("s", uses: ["a"])])
+        let (model, store) = await model(snapshot)
+        await model.check("a")
+        await model.deleteRecipe("r")
+        await model.undoCheck()
+        #expect(model.shopping["a"]?.removed == false)
+        #expect(model.shopping["a"]?.recipeIds == ["s"])
+        #expect(await store.shoppingSaves.last?.items.first { $0.id == "a" }?.recipeIds == ["s"])
     }
 
     @Test func checkingDeletedIngredientItemWritesNoPantry() async {
@@ -297,5 +333,42 @@ struct AppModelShoppingTests {
         await store.setFailSaves(true)
         #expect(await model.addFree("Peçete") == false)
         #expect(model.message?.hasPrefix("Değişiklik kaydedilemedi: ") == true)
+    }
+}
+
+/// An undo-window sleep the test ends by hand; records which sleeps were cancelled.
+final class ManualSleeper: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [Int: CheckedContinuation<Void, Error>] = [:]
+    private var cancelled: Set<Int> = []
+    private var count = 0
+
+    var started: Int { lock.withLock { count } }
+    func isCancelled(_ index: Int) -> Bool { lock.withLock { cancelled.contains(index) } }
+
+    func finish(_ index: Int) {
+        lock.withLock { waiting.removeValue(forKey: index) }?.resume()
+    }
+
+    var sleep: @Sendable (Duration) async throws -> Void {
+        { [self] _ in
+            let index = lock.withLock { () -> Int in count += 1; return count - 1 }
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                    let early = lock.withLock { () -> Bool in
+                        if cancelled.contains(index) { return true }
+                        waiting[index] = c
+                        return false
+                    }
+                    if early { c.resume(throwing: CancellationError()) }
+                }
+            } onCancel: {
+                let c = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+                    cancelled.insert(index)
+                    return waiting.removeValue(forKey: index)
+                }
+                c?.resume(throwing: CancellationError())
+            }
+        }
     }
 }

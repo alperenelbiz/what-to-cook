@@ -28,11 +28,15 @@ final class AppModel {
     @ObservationIgnored private var shoppingFileInfo = ShoppingFile()
     /// How long the "Geri al" bar of a check stays.
     @ObservationIgnored private let undoWindow: Duration
+    /// Waits out the undo window; throws when cancelled. Tests inject one they end by hand.
+    @ObservationIgnored private let undoSleep: @Sendable (Duration) async throws -> Void
 
-    init(store: RecipeStore, now: @escaping () -> Date = Date.init, undoWindow: Duration = .seconds(4)) {
+    init(store: RecipeStore, now: @escaping () -> Date = Date.init, undoWindow: Duration = .seconds(4),
+         undoSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.store = store
         self.now = now
         self.undoWindow = undoWindow
+        self.undoSleep = undoSleep
     }
 
     func imageVersion(_ recipeId: String) -> Int { imageVersions[recipeId, default: 0] }
@@ -269,8 +273,10 @@ final class AppModel {
         guard !isBlocked(FolderLayout.shoppingName) else { return false }
         guard let ingredient = ingredients[ingredientId], !ingredient.deleted else { return false }
         if let item = shopping[ingredientId], !item.removed { return false }
+        // A revived tombstone keeps the keys this build does not know.
         shopping[ingredientId] = ShoppingItem(id: ingredientId, ingredientId: ingredientId, text: ingredient.name,
-                                              changed: stamp(after: shopping[ingredientId]?.changed))
+                                              changed: stamp(after: shopping[ingredientId]?.changed),
+                                              extra: shopping[ingredientId]?.extra ?? [:])
         return await saveFiles(pantry: false, shopping: true)
     }
 
@@ -301,9 +307,9 @@ final class AppModel {
         pendingUndo = undo
         undoTouchesPantry = touchesPantry
         guard let undo else { return }
-        let window = undoWindow
+        let window = undoWindow, sleep = undoSleep
         undoExpiry = Task { [weak self] in
-            try? await Task.sleep(for: window)
+            try? await sleep(window)
             // A newer check cancelled this task; the equality check also covers a cancel that came too late.
             guard !Task.isCancelled, let self, self.pendingUndo == undo else { return }
             self.showUndo(nil)
@@ -320,6 +326,8 @@ final class AppModel {
         if touchesPantry, isBlocked(FolderLayout.pantryName) { return }
         showUndo(nil)
         var item = undo.previousItem
+        // A recipe deleted inside the window (its delete skipped the removed item) is not brought back.
+        item.recipeIds.removeAll { recipes[$0] == nil }
         item.changed = stamp(after: shopping[undo.itemId]?.changed)
         shopping[undo.itemId] = item
         if touchesPantry, let ingredientId {

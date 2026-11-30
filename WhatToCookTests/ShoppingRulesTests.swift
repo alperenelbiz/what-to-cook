@@ -59,6 +59,15 @@ struct ShoppingRulesTests {
         #expect(items["a"]?.recipeIds == ["r2"])
     }
 
+    @Test func revivedItemKeepsUnknownKeys() {
+        var items = ShoppingRules.addMissing([ing("a", "Süt")], recipeId: "r1", to: [:], stamp: stamp)
+        items["a"]?.removed = true
+        items["a"]?.extra = ["future": .string("x")]
+        items = ShoppingRules.addMissing([ing("a", "Süt")], recipeId: "r2", to: items, stamp: stamp)
+        #expect(items["a"]?.removed == false)
+        #expect(items["a"]?.extra == ["future": .string("x")])
+    }
+
     @Test func freeDuplicateIgnored() {
         var items = ShoppingRules.addFree("Deterjan", to: [:], id: "f1", now: day)
         items = ShoppingRules.addFree(" deterjan ", to: items, id: "f2", now: day)

@@ -36,10 +36,12 @@ nonisolated enum ShoppingRules {
                 item.changed = stamp(item.changed)
                 result[ingredient.id] = item
             } else {
-                let previous = result[ingredient.id]?.changed
+                // A revived tombstone keeps the keys this build does not know.
+                let previous = result[ingredient.id]
                 result[ingredient.id] = ShoppingItem(id: ingredient.id, ingredientId: ingredient.id,
                                                      text: ingredient.name, recipeIds: [recipeId],
-                                                     changed: stamp(previous), removed: false)
+                                                     changed: stamp(previous?.changed), removed: false,
+                                                     extra: previous?.extra ?? [:])
             }
         }
         return result
