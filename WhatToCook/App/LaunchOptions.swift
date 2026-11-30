@@ -25,6 +25,8 @@ nonisolated struct LaunchOptions: Sendable {
     var formDemo = false
     /// `-appearance light|dark` (DEBUG): forces one appearance, so both can be checked whatever the system uses.
     var appearance: String?
+    /// `-tab recipes|pantry|shopping|search` (DEBUG, iPhone): the tab to start on, for screenshots.
+    var tab: String?
     /// `-windowSize 1600x1000` (DEBUG): the main window's size, for screenshots at a given width.
     var windowSize: CGSize?
 
@@ -44,6 +46,7 @@ nonisolated struct LaunchOptions: Sendable {
         openForm = value("-openForm") == "YES"
         formDemo = value("-formDemo") == "YES"
         appearance = value("-appearance")
+        tab = value("-tab")
         windowSize = value("-windowSize").flatMap { text in
             let parts = text.split(separator: "x").compactMap { Double($0) }
             return parts.count == 2 ? CGSize(width: parts[0], height: parts[1]) : nil

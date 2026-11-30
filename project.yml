@@ -35,6 +35,7 @@ targets:
         ENABLE_APP_SANDBOX: NO
         DEVELOPMENT_LANGUAGE: en
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       # The Debug build is another app to macOS: XCUITest and a Debug run never touch the installed app.
       configs:
         Debug:
@@ -76,6 +77,22 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.alperenelbiz.WhatToCook.uitests
+  # iPhone UI tests: they run the Debug app in the iOS Simulator on a temporary store (scripts/ui-test-phone.sh).
+  WhatToCookPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - WhatToCookPhoneUITests
+      - path: WhatToCookTests/Fixtures
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: WhatToCook
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.alperenelbiz.WhatToCook.phoneuitests
+        TARGETED_DEVICE_FAMILY: "1"
 schemes:
   WhatToCook:
     build:
@@ -92,3 +109,11 @@ schemes:
         WhatToCookUITests: [test]
     test:
       targets: [WhatToCookUITests]
+  # Only the iPhone UI tests, in the iOS Simulator: scripts/ui-test-phone.sh.
+  WhatToCookPhoneUI:
+    build:
+      targets:
+        WhatToCook: all
+        WhatToCookPhoneUITests: [test]
+    test:
+      targets: [WhatToCookPhoneUITests]

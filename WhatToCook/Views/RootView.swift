@@ -1,5 +1,16 @@
 import SwiftUI
 
+struct RootView: View {
+    var body: some View {
+        #if os(iOS)
+        PhoneRootView()
+        #else
+        MacRootView()
+        #endif
+    }
+}
+
+#if os(macOS)
 /// The sidebar's rows (spec 8, mockup Mac window 6).
 enum SidebarItem: Hashable {
     case recipes, pantry, shopping
@@ -15,7 +26,8 @@ enum SidebarItem: Hashable {
     }
 }
 
-struct RootView: View {
+/// The Mac window: sidebar, list and page. The iPhone shows `PhoneRootView` instead.
+struct MacRootView: View {
     @Environment(AppSession.self) private var session
     @State private var selection: SidebarItem? = .recipes
     @State private var recipeID: String?
@@ -226,8 +238,9 @@ private struct Sidebar: View {
         .listStyle(.sidebar)
     }
 }
+#endif
 
-private extension View {
+extension View {
     /// The banners go on the main column, not across the whole window: a window-wide inset sits under the sidebar's
     /// transparent title bar and its text runs over the first sidebar rows.
     func bannered(_ model: AppModel?) -> some View {
@@ -240,7 +253,7 @@ private extension View {
 }
 
 /// Read-only reasons (one line per file) and the last message, under the toolbar.
-private struct Banners: View {
+struct Banners: View {
     @Bindable var model: AppModel
 
     var body: some View {
@@ -270,26 +283,3 @@ private struct Banners: View {
         .accessibilityElement(children: .combine)
     }
 }
-
-#if os(macOS)
-/// Settings (Cmd+,): the folder and a way to change it.
-struct SettingsView: View {
-    @Environment(AppSession.self) private var session
-
-    var body: some View {
-        @Bindable var session = session
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Tarif klasörü").font(.headline)
-            Text(session.folder?.path ?? "Henüz seçilmedi")
-                .textSelection(.enabled)
-                .foregroundStyle(.secondary)
-            Button("Klasörü değiştir…") { session.showsFolderSheet = true }
-        }
-        .padding(24)
-        .frame(width: 460, alignment: .leading)
-        .sheet(isPresented: $session.showsFolderSheet) {
-            FolderSheet().environment(session)
-        }
-    }
-}
-#endif

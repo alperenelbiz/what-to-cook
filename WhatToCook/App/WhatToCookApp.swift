@@ -22,6 +22,9 @@ struct WhatToCookApp: App {
             if let session {
                 RootView()
                     .environment(session)
+                    #if DEBUG && os(iOS)
+                    .preferredColorScheme(Self.debugColorScheme)
+                    #endif
                     .task {
                         #if os(macOS)
                         appDelegate.session = session
@@ -70,6 +73,17 @@ struct WhatToCookApp: App {
 
 #if os(iOS)
 extension WhatToCookApp {
+    #if DEBUG
+    /// `-appearance light|dark` forces one appearance, so both can be checked whatever the simulator uses.
+    fileprivate static var debugColorScheme: ColorScheme? {
+        switch LaunchOptions(arguments: CommandLine.arguments).appearance {
+        case "light": .light
+        case "dark": .dark
+        default: nil
+        }
+    }
+    #endif
+
     /// A background task named "Tarifleri kaydet" around the model's flush, begun synchronously. Both closures run on the
     /// main actor: `begin` runs `start` at once on its caller's, and iOS calls the expiration handler on the main thread.
     fileprivate static func beginBackgroundSave() -> BackgroundSave.Session {
