@@ -253,3 +253,81 @@ def test_unexpected_error_is_one_line_exit_1(folder, tmp_path, monkeypatch, caps
     monkeypatch.setattr(wtc, "cmd_ingredients", lambda f: (_ for _ in ()).throw(RuntimeError("boom")))
     assert run(folder, "ingredients") == 1
     assert capsys.readouterr().out.strip() == "unexpected error: RuntimeError: boom"
+
+
+# --- final review fixes ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_input_with_non_finite_constant_is_refused(folder, tmp_path, constant, capsys):
+    path = tmp_path / "in.json"
+    path.write_text('{"name": "X", "type": "soup", "lines": [{"text": "tuz", "ingredient": "Maydanoz"}], '
+                    f'"steps": ["a"], "nutrition": {{"kcal": {constant}}}}}', encoding="utf-8")
+    recipes_before = sorted(os.listdir(folder / "recipes"))
+    assert run(folder, "add-recipe", str(path)) == 1
+    assert "not readable JSON" in capsys.readouterr().out
+    assert sorted(os.listdir(folder / "recipes")) == recipes_before
+
+
+def test_validate_rejects_non_finite_numbers_and_dump_refuses_nan():
+    recipe = {"name": "X", "type": "soup", "lines": [{"text": "a"}], "steps": [], "nutrition": {"kcal": float("nan")}}
+    assert any("nutrition.kcal" in p for p in wtc.validate_recipe(recipe))
+    with pytest.raises(ValueError):
+        wtc._dump({"a": float("inf")})
+
+
+def test_existing_ingredients_file_with_nan_is_not_readable(folder, capsys):
+    (folder / "ingredients.json").write_text('{"version": 1, "ingredients": [{"id": "a", "changed": NaN}]}',
+                                             encoding="utf-8")
+    with pytest.raises(wtc.WtcError):
+        wtc._read_ingredients(folder)
+
+
+@pytest.mark.parametrize("patch", [
+    {"nutrition": {"kcal": 100001}}, {"nutrition": {"protein": 1e9}}, {"nutrition": {"carbs": 100001}},
+    {"nutrition": {"fat": 100001}}, {"minutes": 10001}, {"servings": 1001},
+])
+def test_validate_upper_bounds(patch):
+    recipe = {"name": "X", "type": "soup", "lines": [{"text": "a"}], "steps": [], **patch}
+    assert wtc.validate_recipe(recipe)
+
+
+def test_validate_accepts_values_at_the_bounds():
+    recipe = {"name": "X", "type": "soup", "lines": [{"text": "a"}], "steps": [], "minutes": 10000, "servings": 1000,
+              "nutrition": {"kcal": 100000, "protein": 100000, "carbs": 100000, "fat": 100000}}
+    assert wtc.validate_recipe(recipe) == []
+
+
+def test_fold_collapses_inner_whitespace(folder, tmp_path):
+    assert wtc.tr_fold("Taze  soğan") == wtc.tr_fold("Taze soğan")
+    assert wtc.tr_fold("  Taze \t soğan\n") == "taze soğan"
+    src = write_recipe(tmp_path, [{"text": "soğan", "ingredient": "Taze  soğan"}])
+    assert run(folder, "add-recipe", str(src)) == 0
+
+
+def test_lost_write_after_replace_is_detected_and_added_again(folder, tmp_path, monkeypatch):
+    original = ingredients(folder)
+    calls = []
+
+    def writer_drops_entry():
+        # Another writer rewrites the file from its stale copy right after our rename: our new entry is gone.
+        if calls:
+            return
+        calls.append(1)
+        (folder / "ingredients.json").write_text(json.dumps(original), encoding="utf-8")
+
+    monkeypatch.setattr(wtc, "_after_replace", writer_drops_entry)
+    src = write_recipe(tmp_path, [{"text": "tuz", "ingredient": "Tuz", "category": "spice"}])
+    assert run(folder, "add-recipe", str(src), "--create-ingredients") == 0
+    names = [e["name"] for e in ingredients(folder)["ingredients"]]
+    assert names.count("Tuz") == 1
+    assert len(calls) == 1
+
+
+def test_lost_write_every_time_gives_up(folder, tmp_path, monkeypatch):
+    original = ingredients(folder)
+    monkeypatch.setattr(wtc, "_after_replace", lambda: (folder / "ingredients.json").write_text(
+        json.dumps(original), encoding="utf-8"))
+    src = write_recipe(tmp_path, [{"text": "tuz", "ingredient": "Tuz", "category": "spice"}])
+    assert run(folder, "add-recipe", str(src), "--create-ingredients") == 1
+    assert list((folder / "recipes").glob("*.json")).__len__() == 2

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -30,6 +31,9 @@ CATEGORIES = ["protein", "carb", "vegetable", "fruit", "spice", "oilSauce", "dai
 TYPES = ["soup", "main", "starter", "salad", "dessert", "breakfast", "other"]
 SOURCE_KINDS = ["book", "url"]
 NUTRITION_KEYS = ["kcal", "protein", "carbs", "fat"]
+MAX_NUTRITION = 100000
+MAX_MINUTES = 10000
+MAX_SERVINGS = 1000
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
 
 
@@ -45,13 +49,27 @@ def _before_replace() -> None:
     """Hook between writing the temp file and checking the mtime (tests patch it)."""
 
 
+def _after_replace() -> None:
+    """Hook right after the rename, before the verification read (tests patch it)."""
+
+
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not valid JSON")
+
+
+def _loads(text: str) -> Any:
+    """json.loads that refuses NaN, Infinity and -Infinity (Python accepts them, Swift's decoder does not)."""
+    return json.loads(text, parse_constant=_reject_constant)
+
+
 # --- helpers ---------------------------------------------------------------------------------
 
 
 def tr_fold(text: str) -> str:
     """Turkish case folding: I becomes dotless ı and İ becomes i, before lowercasing."""
-    text = unicodedata.normalize("NFC", text).strip()
-    return text.replace("I", "ı").replace("İ", "i").lower()
+    text = unicodedata.normalize("NFC", text)
+    text = text.replace("I", "ı").replace("İ", "i").lower()
+    return " ".join(text.split())
 
 
 def now_iso() -> str:
@@ -67,7 +85,7 @@ def resolve_folder(folder_arg: str | None, environ: Mapping[str, str]) -> Path:
 
 
 def _dump(data: Any) -> bytes:
-    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    return (json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
 
 
 def _atomic_write(dest: Path, data: bytes) -> None:
@@ -111,7 +129,7 @@ def _plain_name(name: str) -> bool:
 
 
 def _is_number(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 # --- ingredients.json ------------------------------------------------------------------------
@@ -123,7 +141,7 @@ def _read_ingredients(folder: Path) -> tuple[dict[str, Any], int | None]:
         return {"version": FILE_VERSION, "ingredients": []}, None
     mtime = path.stat().st_mtime_ns
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = _loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise WtcError(f"ingredients.json is not readable: {error}") from error
     if not isinstance(data, dict) or data.get("version") != FILE_VERSION:
@@ -150,14 +168,18 @@ def _find_by_name(entries: list[dict[str, Any]], name: str) -> dict[str, Any] | 
 def add_ingredients(folder: Path, wanted: dict[str, str]) -> dict[str, str]:
     """Adds the missing names. `wanted` maps a folded name to "<category>\\t<name>".
 
-    Returns folded name -> id for every name,
-    existing or new. Existing entries are never changed; the file is replaced only if its mtime is
-    unchanged since the read, at most MAX_TRIES times.
+    Returns folded name -> id for every name, existing or new. Existing entries are never changed.
+
+    A plain rename cannot be made atomic against the app: an app write that lands between the mtime check and
+    `os.replace` is lost on disk (the app still has it in memory and writes it again at its next ingredient save).
+    So after the rename the file is read again and every entry of the first read, and every added one, must still
+    be there; if not, the whole add is tried again, at most MAX_TRIES times.
     """
     path = folder / "ingredients.json"
     for _ in range(MAX_TRIES):
         data, mtime = _read_ingredients(folder)
         live = _live(data)
+        expected = {e["id"] for e in data["ingredients"] if isinstance(e, dict) and "id" in e}
         ids: dict[str, str] = {}
         added = False
         for folded, spec in wanted.items():
@@ -168,11 +190,13 @@ def add_ingredients(folder: Path, wanted: dict[str, str]) -> dict[str, str]:
                 continue
             entry = {"id": str(uuid.uuid4()), "name": name, "category": category, "changed": now_iso()}
             data["ingredients"].append(entry)
+            expected.add(entry["id"])
             ids[folded] = entry["id"]
             added = True
         if not added:
             return ids
         fd, tmp = tempfile.mkstemp(dir=folder, prefix=".ingredients.json.", suffix=".tmp")
+        replaced = False
         try:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(_dump(data))
@@ -180,10 +204,16 @@ def add_ingredients(folder: Path, wanted: dict[str, str]) -> dict[str, str]:
             current = path.stat().st_mtime_ns if path.exists() else None
             if current == mtime:
                 os.replace(tmp, path)
-                return ids
+                replaced = True
         finally:
             Path(tmp).unlink(missing_ok=True)
-    raise WtcError(f"ingredients.json kept changing during {MAX_TRIES} tries; nothing was written")
+        if replaced:
+            _after_replace()
+            after, _ = _read_ingredients(folder)
+            present = {e["id"] for e in after["ingredients"] if isinstance(e, dict) and "id" in e}
+            if expected <= present:
+                return ids
+    raise WtcError(f"ingredients.json kept changing during {MAX_TRIES} tries; check it with `wtc.py ingredients`")
 
 
 # --- validation ------------------------------------------------------------------------------
@@ -198,9 +228,10 @@ def validate_recipe(recipe: Any) -> list[str]:
         problems.append("name: required, a non-empty string")
     if recipe.get("type") not in TYPES:
         problems.append(f"type: {recipe.get('type')!r} is not one of {', '.join(TYPES)}")
-    for key in ("servings", "minutes"):
-        if key in recipe and (not isinstance(recipe[key], int) or isinstance(recipe[key], bool) or recipe[key] < 0):
-            problems.append(f"{key}: must be a whole number >= 0")
+    for key, limit in (("servings", MAX_SERVINGS), ("minutes", MAX_MINUTES)):
+        if key in recipe and (not isinstance(recipe[key], int) or isinstance(recipe[key], bool)
+                              or not 0 <= recipe[key] <= limit):
+            problems.append(f"{key}: must be a whole number from 0 to {limit}")
     lines = recipe.get("lines")
     if not isinstance(lines, list) or not lines:
         problems.append("lines: required, a non-empty list")
@@ -228,8 +259,8 @@ def validate_recipe(recipe: Any) -> list[str]:
             problems.append("nutrition: must be an object")
         else:
             for key in NUTRITION_KEYS:
-                if key in nutrition and (not _is_number(nutrition[key]) or nutrition[key] < 0):
-                    problems.append(f"nutrition.{key}: must be a number >= 0")
+                if key in nutrition and (not _is_number(nutrition[key]) or not 0 <= nutrition[key] <= MAX_NUTRITION):
+                    problems.append(f"nutrition.{key}: must be a number from 0 to {MAX_NUTRITION}")
     source = recipe.get("source")
     if source is not None:
         if not isinstance(source, dict):
@@ -248,7 +279,7 @@ def validate_recipe(recipe: Any) -> list[str]:
 
 def _load_recipe(path: str) -> Any:
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return _loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise WtcError(f"{path}: not readable JSON: {error}") from error
 
