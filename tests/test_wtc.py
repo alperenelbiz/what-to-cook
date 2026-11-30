@@ -421,3 +421,106 @@ def test_replaced_photo_is_readable_by_others(folder, tmp_path):
     _give_photo(folder, KOFTE)
     assert run(folder, "set-photo", KOFTE, str(_bmp(tmp_path / "new.bmp"))) == 0
     assert (folder / "images" / f"{KOFTE}.jpg").stat().st_mode & 0o777 == 0o644
+
+
+# --- pantry-add ----------------------------------------------------------------------------------
+
+MAYDANOZ = "0d4c5e1a-7b2f-4c3e-9a10-1f2e3d4c5b03"
+SOGAN = "0d4c5e1a-7b2f-4c3e-9a10-1f2e3d4c5b04"
+
+
+def pantry(folder):
+    return json.loads((folder / "pantry.json").read_text(encoding="utf-8"))
+
+
+def write_items(tmp_path, items):
+    path = tmp_path / "items.json"
+    path.write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def test_pantry_add_marks_existing_present_by_folded_name(folder, tmp_path, capsys):
+    src = write_items(tmp_path, [{"ingredient": "MAYDANOZ"}, {"ingredient": "taze soğan"}])
+    assert run(folder, "pantry-add", str(src)) == 0
+    items = pantry(folder)["items"]
+    assert items[MAYDANOZ]["present"] is True and items[SOGAN]["present"] is True
+    assert wtc.DATE_RE.fullmatch(items[MAYDANOZ]["changed"])
+    assert items[MAYDANOZ]["changed"] > "2026-11-01T10:00:00Z"
+    assert "2 marked present" in capsys.readouterr().out
+
+
+def test_pantry_add_leaves_present_entries_and_others_untouched(folder, tmp_path):
+    before = pantry(folder)["items"]
+    src = write_items(tmp_path, [{"ingredient": "Kırmızı mercimek"}])
+    assert run(folder, "pantry-add", str(src)) == 0
+    after = pantry(folder)["items"]
+    assert after == before  # already present: nothing changes, not even `changed`
+
+
+def test_pantry_add_creates_missing_ingredient_with_category(folder, tmp_path):
+    src = write_items(tmp_path, [{"ingredient": "Türk kahvesi", "category": "other"}])
+    assert run(folder, "pantry-add", str(src)) == 0
+    created = [e for e in ingredients(folder)["ingredients"] if e["name"] == "Türk kahvesi"]
+    assert len(created) == 1 and created[0]["category"] == "other"
+    assert pantry(folder)["items"][created[0]["id"]]["present"] is True
+
+
+def test_pantry_add_unknown_without_category_writes_nothing(folder, tmp_path, capsys):
+    ing_before = (folder / "ingredients.json").read_bytes()
+    pantry_before = (folder / "pantry.json").read_bytes()
+    src = write_items(tmp_path, [{"ingredient": "Maydanoz"}, {"ingredient": "Türk kahvesi"}])
+    assert run(folder, "pantry-add", str(src)) == 1
+    assert "Türk kahvesi" in capsys.readouterr().out
+    assert (folder / "ingredients.json").read_bytes() == ing_before
+    assert (folder / "pantry.json").read_bytes() == pantry_before
+
+
+def test_pantry_add_keeps_unknown_keys(folder, tmp_path):
+    data = pantry(folder)
+    data["future"] = {"x": 1}
+    data["items"][MAYDANOZ]["note"] = "keep me"
+    (folder / "pantry.json").write_text(json.dumps(data), encoding="utf-8")
+    assert run(folder, "pantry-add", str(write_items(tmp_path, [{"ingredient": "Maydanoz"}]))) == 0
+    after = pantry(folder)
+    assert after["future"] == {"x": 1}
+    assert after["items"][MAYDANOZ]["note"] == "keep me" and after["items"][MAYDANOZ]["present"] is True
+
+
+def test_pantry_add_refuses_other_version(folder, tmp_path):
+    (folder / "pantry.json").write_text('{"version": 2, "items": {}}', encoding="utf-8")
+    before = (folder / "pantry.json").read_bytes()
+    assert run(folder, "pantry-add", str(write_items(tmp_path, [{"ingredient": "Maydanoz"}]))) == 1
+    assert (folder / "pantry.json").read_bytes() == before
+
+
+def test_pantry_add_creates_missing_pantry_file(folder, tmp_path):
+    (folder / "pantry.json").unlink()
+    assert run(folder, "pantry-add", str(write_items(tmp_path, [{"ingredient": "Maydanoz"}]))) == 0
+    data = pantry(folder)
+    assert data["version"] == 1 and data["items"][MAYDANOZ]["present"] is True
+    assert (folder / "pantry.json").stat().st_mode & 0o777 == 0o644
+
+
+def test_pantry_add_changed_is_after_a_future_stamp(folder, tmp_path):
+    data = pantry(folder)
+    data["items"][MAYDANOZ]["changed"] = "2099-01-01T00:00:00.000Z"
+    (folder / "pantry.json").write_text(json.dumps(data), encoding="utf-8")
+    assert run(folder, "pantry-add", str(write_items(tmp_path, [{"ingredient": "Maydanoz"}]))) == 0
+    assert pantry(folder)["items"][MAYDANOZ]["changed"] == "2099-01-01T00:00:00.001Z"
+
+
+def test_pantry_add_retries_when_file_changes(folder, tmp_path, monkeypatch):
+    calls = {"n": 0}
+
+    def touch():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            data = pantry(folder)
+            data["items"]["other-id"] = {"present": True, "changed": "2026-11-02T10:00:00.000Z"}
+            (folder / "pantry.json").write_text(json.dumps(data), encoding="utf-8")
+            os.utime(folder / "pantry.json", ns=(1, 1))
+
+    monkeypatch.setattr(wtc, "_before_replace", touch)
+    assert run(folder, "pantry-add", str(write_items(tmp_path, [{"ingredient": "Maydanoz"}]))) == 0
+    items = pantry(folder)["items"]
+    assert items["other-id"]["present"] is True and items[MAYDANOZ]["present"] is True

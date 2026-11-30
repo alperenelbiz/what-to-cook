@@ -2,13 +2,15 @@
 """wtc.py: the only way Claude Code adds recipes to the What to Cook folder.
 
 Standard library only. It never edits or removes an existing entry or recipe, and never touches
-pantry.json or shopping.json. Every write is atomic (temp file, then rename). The one exception is
-set-photo, which replaces a recipe's own photo file after keeping the old one beside it.
+shopping.json. Every write is atomic (temp file, then rename). The exceptions: set-photo replaces a recipe's own
+photo file after keeping the old one beside it, and pantry-add sets `present: true` on pantry entries (it never
+marks anything missing and never removes an entry; 2026-11-30).
 
     uv run scripts/wtc.py [--folder PATH] ingredients
     uv run scripts/wtc.py [--folder PATH] validate RECIPE.json
     uv run scripts/wtc.py [--folder PATH] add-recipe RECIPE.json [--photo PATH] [--create-ingredients]
     uv run scripts/wtc.py [--folder PATH] set-photo RECIPE_ID PHOTO
+    uv run scripts/wtc.py [--folder PATH] pantry-add ITEMS.json
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ import sys
 import tempfile
 import unicodedata
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -217,6 +219,84 @@ def add_ingredients(folder: Path, wanted: dict[str, str]) -> dict[str, str]:
             if expected <= present:
                 return ids
     raise WtcError(f"ingredients.json kept changing during {MAX_TRIES} tries; check it with `wtc.py ingredients`")
+
+
+# --- pantry.json -----------------------------------------------------------------------------
+
+
+def _read_pantry(folder: Path) -> tuple[dict[str, Any], int | None]:
+    path = folder / "pantry.json"
+    if not path.exists():
+        return {"version": FILE_VERSION, "items": {}}, None
+    mtime = path.stat().st_mtime_ns
+    try:
+        data = _loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise WtcError(f"pantry.json is not readable: {error}") from error
+    if not isinstance(data, dict) or data.get("version") != FILE_VERSION:
+        raise WtcError(f"pantry.json has version {data.get('version') if isinstance(data, dict) else None!r}, "
+                       f"not {FILE_VERSION}: refusing to write it")
+    if not isinstance(data.get("items", {}), dict):
+        raise WtcError("pantry.json: 'items' is not an object")
+    data.setdefault("items", {})
+    return data, mtime
+
+
+def _stamp_after(previous: Any) -> str:
+    """now, or 1 ms after `previous` when that is later (a clock behind the other device's)."""
+    stamp = datetime.now(UTC)
+    if isinstance(previous, str):
+        try:
+            prev = datetime.fromisoformat(previous.replace("Z", "+00:00"))
+            if prev.tzinfo is None:
+                prev = prev.replace(tzinfo=UTC)
+            stamp = max(stamp, prev + timedelta(milliseconds=1))
+        except ValueError:
+            pass
+    return stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def mark_present(folder: Path, ids: list[str]) -> int:
+    """Sets `present: true` on every id that is not present yet; returns how many changed.
+
+    It never sets anything missing and never removes an entry; other keys are kept. The write is the same
+    mtime-checked rename as ingredients.json, read again afterwards, tried at most MAX_TRIES times.
+    """
+    path = folder / "pantry.json"
+    for _ in range(MAX_TRIES):
+        data, mtime = _read_pantry(folder)
+        items = data["items"]
+        changed = 0
+        for ingredient_id in ids:
+            entry = items.get(ingredient_id)
+            if isinstance(entry, dict) and entry.get("present") is True:
+                continue
+            entry = dict(entry) if isinstance(entry, dict) else {}
+            entry["present"] = True
+            entry["changed"] = _stamp_after(entry.get("changed"))
+            items[ingredient_id] = entry
+            changed += 1
+        if changed == 0:
+            return 0
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".pantry.json.", suffix=".tmp")
+        replaced = False
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(_dump(data))
+            os.chmod(tmp, 0o644)
+            _before_replace()
+            current = path.stat().st_mtime_ns if path.exists() else None
+            if current == mtime:
+                os.replace(tmp, path)
+                replaced = True
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+        if replaced:
+            _after_replace()
+            after, _ = _read_pantry(folder)
+            if all(isinstance(after["items"].get(i), dict) and after["items"][i].get("present") is True for i in ids):
+                return changed
+    raise WtcError(f"pantry.json kept changing during {MAX_TRIES} tries; nothing more was written")
 
 
 # --- validation ------------------------------------------------------------------------------
@@ -437,6 +517,44 @@ def cmd_set_photo(folder: Path, recipe_id: str, photo: str) -> int:
     return 0
 
 
+def cmd_pantry_add(folder: Path, path: str) -> int:
+    """Marks the listed ingredients present. Input: [{"ingredient": "<name>", "category"?: "<id>"}, …]. A name with
+    no live ingredient needs a category and is created first; if any lacks one, nothing is written."""
+    try:
+        items = _loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise WtcError(f"{path}: {error}") from error
+    if not isinstance(items, list) or not items:
+        raise WtcError(f"{path}: expected a non-empty list of {{\"ingredient\": name}}")
+    data, _ = _read_ingredients(folder)
+    live = _live(data)
+    problems: list[str] = []
+    wanted: dict[str, str] = {}
+    for index, item in enumerate(items, 1):
+        name = item.get("ingredient") if isinstance(item, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            problems.append(f"item {index}: 'ingredient' must be a name")
+            continue
+        name = " ".join(name.split())
+        category = item.get("category")
+        if category is not None and category not in CATEGORIES:
+            problems.append(f"item {index}: category {category!r} is not one of {', '.join(CATEGORIES)}")
+            continue
+        existing = _find_by_name(live, name)
+        if existing is None and category is None:
+            problems.append(f"item {index}: no ingredient named {name!r}; give it a 'category' to create it")
+            continue
+        wanted[tr_fold(name)] = f"{existing['category'] if existing else category}\t{name}"
+    if problems:
+        raise WtcError(*problems)
+    created_before = {e.get("id") for e in data["ingredients"] if isinstance(e, dict)}
+    ids = add_ingredients(folder, wanted)
+    created = len(set(ids.values()) - created_before)
+    changed = mark_present(folder, list(dict.fromkeys(ids.values())))
+    print(f"{changed} marked present, {len(ids) - changed} already present, {created} ingredients created")
+    return 0
+
+
 # --- entry point -----------------------------------------------------------------------------
 
 
@@ -454,6 +572,8 @@ def main(argv: list[str] | None = None) -> int:
     p_set = sub.add_parser("set-photo", help="replace an existing recipe's photo (the old one is kept)")
     p_set.add_argument("recipe_id")
     p_set.add_argument("photo")
+    p_pantry = sub.add_parser("pantry-add", help="mark ingredients present in the pantry (never marks missing)")
+    p_pantry.add_argument("items")
     args = parser.parse_args(argv)
 
     try:
@@ -464,6 +584,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_ingredients(folder)
         if args.command == "set-photo":
             return cmd_set_photo(folder, args.recipe_id, args.photo)
+        if args.command == "pantry-add":
+            return cmd_pantry_add(folder, args.items)
         return cmd_add_recipe(folder, args.recipe, args.photo, args.create_ingredients)
     except WtcError as error:
         for problem in error.problems:
