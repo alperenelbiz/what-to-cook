@@ -46,6 +46,37 @@ final class RecipesUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Bağlı değil · 1"].exists)
     }
 
+    private func waitForBadge(_ app: XCUIApplication, _ value: String) {
+        let badge = expectation(for: NSPredicate(format: "value == '\(value)'"),
+                                evaluatedWith: app.outlines.staticTexts["Alışveriş"].firstMatch)
+        XCTAssertEqual(XCTWaiter().wait(for: [badge], timeout: 10), .completed)
+    }
+
+    func testRecipeButtonAddsMissingThenSaysListede() throws {
+        let (app, _) = try FixtureLaunch.start(self)
+        let row = app.staticTexts["Mercimek köftesi"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.click()
+        let add = app.buttons["2 eksiği listeye ekle"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.click()
+        XCTAssertTrue(app.buttons["Listede"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Listede"].isEnabled)
+        XCTAssertFalse(app.buttons["2 eksiği listeye ekle"].exists)
+        waitForBadge(app, "2")
+    }
+
+    func testContextMenuAddsMissing() throws {
+        let (app, _) = try FixtureLaunch.start(self)
+        let row = app.staticTexts["Mercimek köftesi"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        row.rightClick()
+        let item = app.menuItems["Eksikleri listeye ekle"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.click()
+        waitForBadge(app, "2")
+    }
+
     /// A click on the recipe page's photo opens the whole picture in Quick Look.
     func testPhotoOpensInQuickLook() throws {
         let store = FileManager.default.temporaryDirectory.appendingPathComponent("wtc-ui-\(UUID().uuidString)")

@@ -65,6 +65,40 @@ struct RecipeDetail: View {
             }
             if let label = NutritionLabel(recipe.nutrition) { label }
             ingredients
+            missingButton
+        }
+    }
+
+    /// Under the checklist: adds the recipe's unlisted missing ingredients to the shopping list.
+    @ViewBuilder private var missingButton: some View {
+        let state = ShoppingRules.button(missing: readiness.missing, items: model.shopping)
+        let reason = model.readOnly[FolderLayout.shoppingName]
+        switch state {
+        case .hidden:
+            EmptyView()
+        case .add(let n):
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    Task { await model.addMissing(of: recipe.id) }
+                } label: {
+                    Label("\(n) eksiği listeye ekle", systemImage: "cart.badge.plus")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Palette.pulbiberFill)
+                .controlSize(.large)
+                .disabled(reason != nil)
+                if let reason {
+                    Text("Liste değiştirilemez: \(reason)").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
+        case .onList:
+            Button {} label: {
+                Label("Listede", systemImage: "checkmark").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(true)
         }
     }
 

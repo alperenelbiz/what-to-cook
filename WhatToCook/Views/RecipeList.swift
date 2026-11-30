@@ -59,6 +59,8 @@ struct RecipeList: View {
                                       imageURL: recipe.image.map { model.imageURL($0) },
                                       imageVersion: model.imageVersion(recipe.id))
                                 .tag(recipe.id)
+                                .swipeActions(edge: .trailing) { addMissingAction(recipe, model) }
+                                .contextMenu { addMissingAction(recipe, model) }
                         }
                     } header: {
                         if index == 0 {
@@ -70,6 +72,17 @@ struct RecipeList: View {
                 }
             }
             .listStyle(.inset)
+        }
+    }
+
+    /// "Eksikleri listeye ekle" for a row whose recipe has missing ingredients not yet on the list.
+    @ViewBuilder private func addMissingAction(_ recipe: Recipe, _ model: AppModel) -> some View {
+        let missing = Readiness.of(recipe, ingredients: model.ingredients, pantry: model.pantry).missing
+        if case .add = ShoppingRules.button(missing: missing, items: model.shopping) {
+            Button("Eksikleri listeye ekle", systemImage: "cart.badge.plus") {
+                Task { await model.addMissing(of: recipe.id) }
+            }
+            .tint(Palette.pulbiberFill)
         }
     }
 }
