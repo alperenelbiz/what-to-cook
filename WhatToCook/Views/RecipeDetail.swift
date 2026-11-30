@@ -25,7 +25,6 @@ struct RecipeDetail: View {
     #else
     private let buttonHeight: CGFloat = 0
     #endif
-    @ScaledMetric(relativeTo: .caption) private var reasonSize: CGFloat = 12
 
     private var groups: LineGroups {
         Readiness.lineGroups(recipe, ingredients: model.ingredients, pantry: model.pantry)
@@ -126,6 +125,8 @@ struct RecipeDetail: View {
     }
 
     #if os(macOS)
+    @ScaledMetric(relativeTo: .caption) private var reasonSize: CGFloat = 12
+
     /// Under the checklist: adds the recipe's unlisted missing ingredients to the shopping list.
     @ViewBuilder private var missingButton: some View {
         let state = ShoppingRules.button(missing: readiness.missing, items: model.shopping, recipeId: recipe.id)
@@ -189,13 +190,26 @@ struct RecipeDetail: View {
             recipe.servings.map { ("person.2", "\($0) kişilik") },
             recipe.minutes.map { ("clock", "\($0) dk") },
         ].compactMap { $0 }
-        return HStack(spacing: 14) {
+        let row = HStack(spacing: 14) {
             ForEach(items, id: \.0) { symbol, text in
                 Label(text, systemImage: symbol).lineLimit(1).fixedSize()
             }
         }
+        #if os(iOS)
+        // At large text or with a long type the row does not fit: stack the facts instead of cutting them.
+        return ViewThatFits(in: .horizontal) {
+            row
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(items, id: \.0) { symbol, text in Label(text, systemImage: symbol) }
+            }
+        }
         .font(.system(size: factsSize))
         .foregroundStyle(.secondary)
+        #else
+        return row
+            .font(.system(size: factsSize))
+            .foregroundStyle(.secondary)
+        #endif
     }
 
     /// A tight checklist: missing first (sumak ring), then at home (zeytin dot, quieter), then unlinked lines.

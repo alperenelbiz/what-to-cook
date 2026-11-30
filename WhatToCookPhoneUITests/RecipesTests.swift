@@ -62,13 +62,14 @@ final class RecipesTests: PhoneUITestCase {
         waitForExpectations(timeout: 10)
     }
 
-    func testSectionHeadersShareStyle() throws {
+    func testSectionHeaderHierarchy() throws {
         let app = launch()
-        XCTAssertTrue(app.staticTexts["Biraz eksik"].waitForExistence(timeout: 10))
-        let first = app.staticTexts["Hemen yapabilirsin"]
-        XCTAssertTrue(first.exists)
-        // Same header style: the same height of the text frame (same font), not a footnote beside a title.
-        XCTAssertEqual(first.frame.height, app.staticTexts["Biraz eksik"].frame.height, accuracy: 1)
+        let lead = app.staticTexts["Hemen yapabilirsin"]
+        XCTAssertTrue(lead.waitForExistence(timeout: 10))
+        let later = app.staticTexts["Biraz eksik"]
+        XCTAssertTrue(later.exists)
+        // DESIGN.md: the lead header is Title 3 (taller text), the later ones Footnote.
+        XCTAssertGreaterThan(lead.frame.height, later.frame.height + 4)
         shot("list-headers")
     }
 
@@ -80,9 +81,12 @@ final class RecipesTests: PhoneUITestCase {
         menu.tap()
         XCTAssertTrue(app.buttons["Düzenle"].waitForExistence(timeout: 5))
         app.buttons["Sil"].tap()
-        let confirm = app.sheets.buttons["Sil"].exists ? app.sheets.buttons["Sil"] : app.buttons.matching(identifier: "Sil").element(boundBy: 0)
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        confirm.tap()
+        // The dialog is up: its title shows and the menu is gone, so exactly one "Sil" button is left.
+        XCTAssertTrue(app.staticTexts["Tarifi sil?"].waitForExistence(timeout: 5))
+        let confirm = app.buttons.matching(identifier: "Sil")
+        XCTAssertEqual(confirm.count, 1)
+        confirm.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Tarifler"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Mercimek çorbası"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["Mercimek köftesi"].exists)
     }
