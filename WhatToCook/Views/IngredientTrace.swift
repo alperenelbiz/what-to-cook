@@ -7,7 +7,8 @@ struct IngredientTrace: View {
 
     /// Above this many ingredients the dots stop being readable: a count is shown instead.
     static let maxDots = 12
-    private let size: CGFloat = 8
+    @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 8
+    @ScaledMetric(relativeTo: .caption) private var countSize: CGFloat = 12
 
     private var have: Int { dots.filter(\.present).count }
 
@@ -19,7 +20,7 @@ struct IngredientTrace: View {
                         .overlay(Circle().strokeBorder(have > 0 ? .clear : Palette.sumak, lineWidth: 1.5))
                         .frame(width: size, height: size)
                     Text("\(have)/\(dots.count) evde")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: countSize, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }

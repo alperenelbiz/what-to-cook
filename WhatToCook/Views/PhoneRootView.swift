@@ -88,7 +88,7 @@ struct PhoneRootView: View {
                     .accessibilityIdentifier("new-recipe")
             }
         }
-        .recipePage(model, id: $recipeID)
+        .recipePage(model, id: $recipeID) { form = RecipeFormTarget(recipe: $0) }
     }
 
     /// "Tümü" and every recipe type, each with its symbol; the filled icon says a filter is on.
@@ -126,18 +126,50 @@ struct PhoneRootView: View {
             form = RecipeFormTarget(recipe: nil)
         }
         .navigationTitle("Ara")
-        .recipePage(model, id: $foundID)
+        .recipePage(model, id: $foundID) { form = RecipeFormTarget(recipe: $0) }
     }
 }
 
 private extension View {
-    /// A tap on a recipe row opens its page (the iPhone's own page layout arrives with its task).
-    func recipePage(_ model: AppModel?, id: Binding<String?>) -> some View {
-        navigationDestination(item: id) { id in
-            if let recipe = model?.recipes[id], let model {
-                RecipeDetail(recipe: recipe, model: model)
+    /// A tap on a recipe row opens its page: the stacked page with the floating button, and a menu to edit or delete.
+    func recipePage(_ model: AppModel?, id: Binding<String?>, edit: @escaping (Recipe) -> Void) -> some View {
+        navigationDestination(item: id) { rid in
+            if let recipe = model?.recipes[rid], let model {
+                PhoneRecipePage(recipe: recipe, model: model, edit: edit) { id.wrappedValue = nil }
             }
         }
+    }
+}
+
+/// `RecipeDetail` with the iPhone toolbar: a menu with "Düzenle" and "Sil" (confirmation, then back to the list).
+private struct PhoneRecipePage: View {
+    let recipe: Recipe
+    let model: AppModel
+    let edit: (Recipe) -> Void
+    let close: () -> Void
+    @State private var confirmsDelete = false
+
+    var body: some View {
+        RecipeDetail(recipe: recipe, model: model)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Düzenle", systemImage: "pencil") { edit(recipe) }
+                        Button("Sil", systemImage: "trash", role: .destructive) { confirmsDelete = true }
+                    } label: {
+                        Label("Tarif menüsü", systemImage: "ellipsis.circle")
+                    }
+                    .accessibilityIdentifier("recipe-menu")
+                }
+            }
+            .confirmationDialog("Tarifi sil?", isPresented: $confirmsDelete, titleVisibility: .visible) {
+                Button("Sil", role: .destructive) {
+                    let id = recipe.id
+                    close()
+                    Task { await model.deleteRecipe(id) }
+                }
+                Button("Vazgeç", role: .cancel) {}
+            }
     }
 }
 #endif

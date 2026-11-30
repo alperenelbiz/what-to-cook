@@ -6,6 +6,10 @@ struct RecipeRow: View {
     let readiness: RecipeReadiness
     let imageURL: URL?
     var imageVersion = 0
+    @ScaledMetric(relativeTo: .headline) private var nameSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .subheadline) private var metaSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .footnote) private var missingSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .body) private var thumb: CGFloat = 64
 
     private var meta: String {
         var parts = [recipe.type.title]
@@ -17,17 +21,17 @@ struct RecipeRow: View {
     var body: some View {
         HStack(spacing: 14) {
             RecipePhoto(url: imageURL, placeholder: recipe.type.symbol, maxPixels: 192, version: imageVersion)
-                .frame(width: 64, height: 64)
+                .frame(width: thumb, height: thumb)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator, lineWidth: 1))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(recipe.name).font(.system(size: 15, weight: .semibold)).lineLimit(2)
-                Text(meta).font(.system(size: 13)).foregroundStyle(.secondary)
+                Text(recipe.name).font(.system(size: nameSize, weight: .semibold)).lineLimit(2)
+                Text(meta).font(.system(size: metaSize)).foregroundStyle(.secondary)
                 if !readiness.dots.isEmpty { IngredientTrace(dots: readiness.dots) }
                 if let missing = MissingLine.text(readiness.missing.map(\.name)) {
                     Text(missing)
-                        .font(.system(size: 13))
+                        .font(.system(size: missingSize))
                         .foregroundStyle(Palette.sumak)
                         .lineLimit(2)
                 }

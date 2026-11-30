@@ -51,7 +51,7 @@ struct RecipeList: View {
             }
         } else {
             List(selection: $selection) {
-                ForEach(Array(sections.enumerated()), id: \.offset) { index, entry in
+                ForEach(Array(sections.enumerated()), id: \.offset) { _, entry in
                     Section {
                         ForEach(entry.1) { recipe in
                             RecipeRow(recipe: recipe,
@@ -63,11 +63,8 @@ struct RecipeList: View {
                                 .contextMenu { addMissingAction(recipe, model) }
                         }
                     } header: {
-                        if index == 0 {
-                            Text(entry.0.title).font(.title3.bold()).foregroundStyle(.primary)
-                        } else {
-                            Text(entry.0.title).font(.footnote).foregroundStyle(.secondary)
-                        }
+                        // One style for all three headers (DESIGN.md "Title 3"): the later ones must not look faded.
+                        Text(entry.0.title).font(.title3.bold()).foregroundStyle(Color.primary).textCase(nil)
                     }
                 }
             }

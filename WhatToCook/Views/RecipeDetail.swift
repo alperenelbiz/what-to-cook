@@ -10,6 +10,22 @@ struct RecipeDetail: View {
     @Environment(\.openURL) private var openURL
     /// The photo shown whole in Quick Look (zoom, full screen) after a click on the cropped one.
     @State private var fullPhoto: URL?
+    // Fixed sizes scale with Dynamic Type on iPhone; on the Mac they stay at these base values.
+    @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 26
+    @ScaledMetric(relativeTo: .subheadline) private var factsSize: CGFloat = 12.5
+    @ScaledMetric(relativeTo: .footnote) private var groupSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .footnote) private var lineSize: CGFloat = 13
+    @ScaledMetric(relativeTo: .body) private var markSize: CGFloat = 9
+    @ScaledMetric(relativeTo: .title2) private var stepsTitleSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .headline) private var noteTitleSize: CGFloat = 16
+    @ScaledMetric(relativeTo: .body) private var noteSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .caption) private var sourceSize: CGFloat = 12
+    #if os(iOS)
+    private let buttonHeight: CGFloat = 52
+    #else
+    private let buttonHeight: CGFloat = 0
+    #endif
+    @ScaledMetric(relativeTo: .caption) private var reasonSize: CGFloat = 12
 
     private var groups: LineGroups {
         Readiness.lineGroups(recipe, ingredients: model.ingredients, pantry: model.pantry)
@@ -23,6 +39,44 @@ struct RecipeDetail: View {
     static let twoColumnWidth: CGFloat = 820
 
     var body: some View {
+        page
+            .quickLookPreview($fullPhoto)
+    }
+
+    #if os(iOS)
+    /// iPhone: always the stacked column with 16 pt side margins; the shopping button floats above the tab bar.
+    private var page: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                side
+                main
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { floatingButton }
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// The primary button: full width, 52 pt, above the tab bar (it stays out of the scrolled content).
+    @ViewBuilder private var floatingButton: some View {
+        let state = ShoppingRules.button(missing: readiness.missing, items: model.shopping, recipeId: recipe.id)
+        let reason = model.readOnly[FolderLayout.shoppingName]
+        if state != .hidden {
+            VStack(spacing: 6) {
+                missingButton(state, reason: reason)
+                if let reason {
+                    Text("Değişiklik yapılamadı: \(reason)").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 8)
+        }
+    }
+    #else
+    private var page: some View {
         GeometryReader { proxy in
             ScrollView {
                 if proxy.size.width >= Self.twoColumnWidth {
@@ -49,8 +103,8 @@ struct RecipeDetail: View {
                 }
             }
         }
-        .quickLookPreview($fullPhoto)
     }
+    #endif
 
     // MARK: Side column
 
@@ -59,42 +113,52 @@ struct RecipeDetail: View {
             if let image = recipe.image { photo(model.imageURL(image)) }
             VStack(alignment: .leading, spacing: 8) {
                 Text(recipe.name)
-                    .font(.system(size: 26, weight: .bold, design: .serif))
+                    .font(.system(size: titleSize, weight: .bold, design: .serif))
                     .fixedSize(horizontal: false, vertical: true)
                 facts
             }
             if let label = NutritionLabel(recipe.nutrition) { label }
             ingredients
+            #if os(macOS)
             missingButton
+            #endif
         }
     }
 
+    #if os(macOS)
     /// Under the checklist: adds the recipe's unlisted missing ingredients to the shopping list.
     @ViewBuilder private var missingButton: some View {
         let state = ShoppingRules.button(missing: readiness.missing, items: model.shopping, recipeId: recipe.id)
         let reason = model.readOnly[FolderLayout.shoppingName]
+        if state != .hidden {
+            VStack(alignment: .leading, spacing: 6) {
+                missingButton(state, reason: reason)
+                if let reason {
+                    Text("Değişiklik yapılamadı: \(reason)").font(.system(size: reasonSize)).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+    #endif
+
+    @ViewBuilder private func missingButton(_ state: MissingButton, reason: String?) -> some View {
         switch state {
         case .hidden:
             EmptyView()
         case .add(let n):
-            VStack(alignment: .leading, spacing: 6) {
-                Button {
-                    Task { await model.addMissing(of: recipe.id) }
-                } label: {
-                    Label("\(n) eksiği listeye ekle", systemImage: "cart.badge.plus")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(Palette.pulbiberFill)
-                .controlSize(.large)
-                .disabled(reason != nil)
-                if let reason {
-                    Text("Değişiklik yapılamadı: \(reason)").font(.system(size: 12)).foregroundStyle(.secondary)
-                }
+            Button {
+                Task { await model.addMissing(of: recipe.id) }
+            } label: {
+                Label("\(n) eksiği listeye ekle", systemImage: "cart.badge.plus")
+                    .frame(maxWidth: .infinity, minHeight: buttonHeight)
             }
+            .buttonStyle(.glassProminent)
+            .tint(Palette.pulbiberFill)
+            .controlSize(.large)
+            .disabled(reason != nil)
         case .onList:
             Button {} label: {
-                Label("Listede", systemImage: "checkmark").frame(maxWidth: .infinity)
+                Label("Listede", systemImage: "checkmark").frame(maxWidth: .infinity, minHeight: buttonHeight)
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
@@ -130,7 +194,7 @@ struct RecipeDetail: View {
                 Label(text, systemImage: symbol).lineLimit(1).fixedSize()
             }
         }
-        .font(.system(size: 12.5))
+        .font(.system(size: factsSize))
         .foregroundStyle(.secondary)
     }
 
@@ -156,9 +220,9 @@ struct RecipeDetail: View {
     private func checklist(_ title: String, count: Int, tint: Color, mark: Mark, lines: [IngredientLine]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(tint)
+                Text(title).font(.system(size: groupSize, weight: .semibold)).foregroundStyle(tint)
                 Spacer()
-                Text("\(count)").font(.system(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(.tertiary)
+                Text("\(count)").font(.system(size: groupSize, weight: .medium)).monospacedDigit().foregroundStyle(.tertiary)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(title) · \(count)")
@@ -166,7 +230,7 @@ struct RecipeDetail: View {
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
                     markView(mark, tint: tint)
                     Text(line.text)
-                        .font(.system(size: 13))
+                        .font(.system(size: lineSize))
                         .foregroundStyle(mark == .ring ? Color.primary : Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -177,9 +241,9 @@ struct RecipeDetail: View {
 
     @ViewBuilder private func markView(_ mark: Mark, tint: Color) -> some View {
         switch mark {
-        case .ring: Circle().strokeBorder(tint, lineWidth: 1.6).frame(width: 9, height: 9)
-        case .dot: Circle().fill(tint).frame(width: 9, height: 9)
-        case .link: Image(systemName: "link").font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 9)
+        case .ring: Circle().strokeBorder(tint, lineWidth: 1.6).frame(width: markSize, height: markSize)
+        case .dot: Circle().fill(tint).frame(width: markSize, height: markSize)
+        case .link: Image(systemName: "link").font(.system(size: markSize * 10 / 9)).foregroundStyle(.secondary).frame(width: markSize)
         }
     }
 
@@ -189,7 +253,7 @@ struct RecipeDetail: View {
         VStack(alignment: .leading, spacing: 26) {
             if !recipe.steps.isEmpty {
                 VStack(alignment: .leading, spacing: 22) {
-                    Text("Yapılışı").font(.system(size: 22, weight: .bold, design: .serif))
+                    Text("Yapılışı").font(.system(size: stepsTitleSize, weight: .bold, design: .serif))
                     ForEach(Array(recipe.steps.enumerated()), id: \.offset) { index, step in
                         StepView(number: index + 1, text: step)
                     }
@@ -198,9 +262,9 @@ struct RecipeDetail: View {
             if let note = recipe.note, !note.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Divider().padding(.bottom, 8)
-                    Text("Not").font(.system(size: 16, weight: .bold, design: .serif))
+                    Text("Not").font(.system(size: noteTitleSize, weight: .bold, design: .serif))
                     Text(note)
-                        .font(.system(size: 15, design: .serif).italic())
+                        .font(.system(size: noteSize, design: .serif).italic())
                         .lineSpacing(4)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -215,7 +279,7 @@ struct RecipeDetail: View {
                         Text(source.text)
                     }
                 }
-                .font(.system(size: 12))
+                .font(.system(size: sourceSize))
                 .foregroundStyle(.tertiary)
             }
         }
@@ -226,6 +290,10 @@ struct RecipeDetail: View {
 private struct StepView: View {
     let number: Int
     let text: String
+    @ScaledMetric(relativeTo: .title) private var numberSize: CGFloat = 28
+    @ScaledMetric(relativeTo: .title) private var numberWidth: CGFloat = 30
+    @ScaledMetric(relativeTo: .headline) private var leadSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 16
 
     private var parts: (lead: String?, body: String) {
         if let colon = text.firstIndex(of: ":"), text.distance(from: text.startIndex, to: colon) <= 40 {
@@ -240,16 +308,16 @@ private struct StepView: View {
         let p = parts
         HStack(alignment: .firstTextBaseline, spacing: 14) {
             Text("\(number)")
-                .font(.system(size: 28, weight: .bold, design: .serif))
+                .font(.system(size: numberSize, weight: .bold, design: .serif))
                 .monospacedDigit()
                 .foregroundStyle(Palette.pulbiber)
-                .frame(width: 30, alignment: .leading)
+                .frame(width: numberWidth, alignment: .leading)
             VStack(alignment: .leading, spacing: 4) {
                 if let lead = p.lead {
-                    Text(lead).font(.system(size: 17, weight: .bold, design: .serif))
+                    Text(lead).font(.system(size: leadSize, weight: .bold, design: .serif))
                 }
                 Text(p.body)
-                    .font(.system(size: 16, design: .serif))
+                    .font(.system(size: bodySize, design: .serif))
                     .lineSpacing(5)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -264,6 +332,10 @@ private struct StepView: View {
 struct NutritionLabel: View {
     struct Cell { let value: String; let unit: String?; let name: String }
     let cells: [Cell]
+    @ScaledMetric(relativeTo: .caption) private var captionSize: CGFloat = 12
+    @ScaledMetric(relativeTo: .title2) private var kcalSize: CGFloat = 24
+    @ScaledMetric(relativeTo: .title3) private var valueSize: CGFloat = 21
+    @ScaledMetric(relativeTo: .caption) private var cellNameSize: CGFloat = 11.5
 
     init?(_ nutrition: Nutrition?) {
         guard let n = nutrition else { return nil }
@@ -284,7 +356,7 @@ struct NutritionLabel: View {
                 Spacer()
                 Text("1 porsiyon")
             }
-            .font(.system(size: 12))
+            .font(.system(size: captionSize))
             .foregroundStyle(.secondary)
             HStack(spacing: 0) {
                 ForEach(Array(cells.enumerated()), id: \.offset) { index, cell in
@@ -294,16 +366,16 @@ struct NutritionLabel: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(alignment: .firstTextBaseline, spacing: 2) {
                             Text(cell.value)
-                                .font(.system(size: index == 0 ? 24 : 21, weight: .bold))
+                                .font(.system(size: index == 0 ? kcalSize : valueSize, weight: .bold))
                                 .monospacedDigit()
                                 .foregroundStyle(index == 0 ? Palette.pulbiber : Color.primary)
                             if let unit = cell.unit {
-                                Text(unit).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                                Text(unit).font(.system(size: captionSize, weight: .semibold)).foregroundStyle(.secondary)
                             }
                         }
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
-                        Text(cell.name).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(cell.name).font(.system(size: cellNameSize)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
