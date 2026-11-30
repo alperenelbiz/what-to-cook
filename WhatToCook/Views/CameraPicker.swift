@@ -20,19 +20,26 @@ struct CameraPicker: UIViewControllerRepresentable {
         return picker
     }
 
-    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
+    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {
+        context.coordinator.parent = self
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-        private let parent: CameraPicker
+        var parent: CameraPicker
         init(_ parent: CameraPicker) { self.parent = parent }
 
         func imagePickerController(_ picker: UIImagePickerController,
                                    didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
             // Full quality here: PhotoScaler does the one lossy step (1600 px, 0.8).
-            if let image = info[.originalImage] as? UIImage, let data = image.jpegData(compressionQuality: 1) {
-                parent.onImage(data)
+            // The encode of a 12 MP image runs off the main thread.
+            if let image = info[.originalImage] as? UIImage {
+                let onImage = parent.onImage
+                Task {
+                    let data = await Task.detached(priority: .userInitiated) { image.jpegData(compressionQuality: 1) }.value
+                    onImage(data ?? Data())      // empty data: the form says "Fotoğraf okunamadı"
+                }
             }
             parent.dismiss()
         }

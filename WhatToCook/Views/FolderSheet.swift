@@ -51,14 +51,25 @@ struct FolderSheet: View {
             if let failure {
                 Text(failure).foregroundStyle(Palette.sumak).accessibilityIdentifier("folder-failure")
             }
+            #if os(iOS)
+            VStack(spacing: 12) {
+                Button { choosing = true } label: {
+                    Text("Klasör seç…").frame(maxWidth: .infinity, minHeight: 52)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Palette.pulbiberFill)
+                .disabled(!setup.canChoose || working)
+                if !firstRun {
+                    Button("Vazgeç") { session.showsFolderSheet = false }
+                        .frame(minHeight: 44)
+                }
+            }
+            .padding(.top, 8)
+            #else
             HStack {
                 if !firstRun {
-                    #if os(iOS)
-                    Button("Vazgeç") { session.showsFolderSheet = false }
-                    #else
                     Button("Vazgeç") { session.showsFolderSheet = false }
                         .keyboardShortcut(.cancelAction)
-                    #endif
                 }
                 Spacer()
                 Button("Klasör seç…") { choosing = true }
@@ -74,6 +85,7 @@ struct FolderSheet: View {
                 }
             }
             .padding(.top, 8)
+            #endif
         }
         #if os(macOS)
         .fixedSize(horizontal: false, vertical: true)
@@ -81,8 +93,8 @@ struct FolderSheet: View {
         .frame(width: 460)
         #else
         .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .presentationDetents([.large])
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .presentationDetents([.medium, .large])
         #endif
         .interactiveDismissDisabled(firstRun)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in

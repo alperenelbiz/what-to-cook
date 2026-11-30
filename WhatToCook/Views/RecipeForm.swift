@@ -37,12 +37,17 @@ struct RecipeForm: View {
     @State private var note: String
     @State private var photo: Data?
     @State private var photoPreview: Image?
+    /// "Fotoğrafı kaldır" on a recipe that has a stored photo: the save drops the reference.
+    @State private var photoRemoved = false
+    @State private var photoToken = UUID()
+    @State private var baseline: String?
     @State private var error: String?
     @State private var importsPhoto = false
     #if os(iOS)
     @State private var picksLibraryPhoto = false
     @State private var takesPhoto = false
     @State private var pickedItem: PhotosPickerItem?
+    @State private var confirmsDiscard = false
     #endif
     @State private var saving = false
     @State private var activeLine: UUID?
@@ -101,6 +106,16 @@ struct RecipeForm: View {
     private var inputInvalid: Bool {
         minutesInvalid || [kcal, protein, carbs, fat].contains(where: numberInvalid) || sourceInvalid
     }
+    /// Everything the form edits, as one string: the form is dirty when it differs from how it opened.
+    private var fingerprint: String {
+        let parts: [String] = [name, "\(type)", "\(servings ?? -1)", minutes, kcal, protein, carbs, fat,
+                               lines.map { "\($0.text)|\($0.ingredientId ?? "")" }.joined(separator: "\n"),
+                               steps.map(\.text).joined(separator: "\n"),
+                               "\(sourceKind.map { "\($0)" } ?? "")", sourceText, note,
+                               "\(photo?.count ?? -1)", "\(photoRemoved)"]
+        return parts.joined(separator: "\u{1F}")
+    }
+    private var dirty: Bool { baseline.map { $0 != fingerprint } ?? false }
     private var readOnlyReason: String? { model.readOnly[FolderLayout.recipePath(recipeId)] }
 
     private var canSave: Bool {
@@ -169,6 +184,7 @@ struct RecipeForm: View {
             .formStyle(.grouped)
             #endif
             .onAppear {
+                baseline = fingerprint
                 #if DEBUG
                 if demo { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { proxy.scrollTo("lines-section", anchor: .top) } }
                 #endif
@@ -178,7 +194,10 @@ struct RecipeForm: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     #if os(iOS)
-                    Button("Vazgeç", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
+                    Button("Vazgeç", systemImage: "xmark") {
+                        if dirty { confirmsDiscard = true } else { dismiss() }
+                    }
+                    .labelStyle(.iconOnly)
                     #else
                     Button("Vazgeç") { dismiss() }
                     #endif
@@ -212,18 +231,24 @@ struct RecipeForm: View {
             }
         }
         #else
+        .interactiveDismissDisabled(dirty)
+        .confirmationDialog("Değişiklikler kaydedilmedi", isPresented: $confirmsDiscard, titleVisibility: .visible) {
+            Button("Vazgeç ve çık", role: .destructive) { dismiss() }
+            Button("Düzenlemeye devam et") {}   // no cancel role: the phone popover drops cancel buttons
+        }
         .photosPicker(isPresented: $picksLibraryPhoto, selection: $pickedItem, matching: .images)
         .onChange(of: pickedItem) { _, item in
             guard let item else { return }
             pickedItem = nil
-            Task {
+            startPhoto {
+                // A failed read is said to the user ("Fotoğraf okunamadı"), not swallowed.
                 let data = try? await item.loadTransferable(type: Data.self)
-                use(await Self.scaledPhoto(data: data))
+                return await Self.scaledPhoto(data: data)
             }
         }
         .fullScreenCover(isPresented: $takesPhoto) {
             CameraPicker { data in
-                Task { use(await Self.scaledPhoto(data: data)) }
+                startPhoto { await Self.scaledPhoto(data: data) }
             }
             .ignoresSafeArea()
         }
@@ -239,7 +264,7 @@ struct RecipeForm: View {
                 ZStack {
                     if let photoPreview {
                         photoPreview.resizable().scaledToFill()
-                    } else if let file = recipe?.image {
+                    } else if let file = recipe?.image, !photoRemoved {
                         RecipePhoto(url: model.imageURL(file), maxPixels: 1200, version: model.imageVersion(recipeId))
                     } else {
                         VStack(spacing: 6) {
@@ -261,7 +286,7 @@ struct RecipeForm: View {
     /// The photo area. Mac: a button that opens the file importer. iPhone: a menu with the camera (only when the
     /// device has one), the library, and removing the photo.
     @ViewBuilder private func photoControl<Content: View>(@ViewBuilder _ label: () -> Content) -> some View {
-        let hasPhoto = photo != nil || recipe?.image != nil
+        let hasPhoto = photo != nil || (recipe?.image != nil && !photoRemoved)
         let title = hasPhoto ? "Fotoğrafı değiştir" : "Fotoğraf ekle"
         #if os(macOS)
         Button { importsPhoto = true } label: { label() }
@@ -274,10 +299,12 @@ struct RecipeForm: View {
                 Button("Fotoğraf çek", systemImage: "camera") { takesPhoto = true }
             }
             Button("Fotoğraf seç", systemImage: "photo.on.rectangle") { picksLibraryPhoto = true }
-            if photo != nil {
+            if hasPhoto {
                 Button("Fotoğrafı kaldır", systemImage: "trash", role: .destructive) {
+                    photoToken = UUID()          // a read still running must not bring the photo back
                     photo = nil
                     photoPreview = nil
+                    photoRemoved = recipe?.image != nil
                 }
             }
         } label: { label() }
@@ -287,11 +314,23 @@ struct RecipeForm: View {
         #endif
     }
 
+    /// Starts reading a photo; a result that arrives after a newer pick started is ignored.
+    private func startPhoto(_ load: @escaping @Sendable () async -> (jpeg: Data, preview: Image)?) {
+        let token = UUID()
+        photoToken = token
+        Task {
+            let loaded = await load()
+            guard photoToken == token else { return }
+            use(loaded)
+        }
+    }
+
     /// Takes over a scaled photo, or says it could not be read.
     private func use(_ loaded: (jpeg: Data, preview: Image)?) {
         if let loaded {
             photo = loaded.jpeg
             photoPreview = loaded.preview
+            photoRemoved = false
         } else {
             error = "Fotoğraf okunamadı"
         }
@@ -409,8 +448,9 @@ struct RecipeForm: View {
         result.note = trimmedNote.isEmpty ? nil : trimmedNote
         let saved = result
         let photo = photo
+        let dropsPhoto = photoRemoved
         Task {
-            let ok = await model.save(saved, photo: photo)
+            let ok = await model.save(saved, photo: photo, removePhoto: dropsPhoto)
             saving = false
             if ok {
                 onSaved(saved.id)

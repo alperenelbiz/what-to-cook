@@ -164,6 +164,21 @@ struct AppModelTests {
         #expect(model.recipes["r"]?.image == "r.jpg")
     }
 
+    @Test func removePhotoDropsTheReferenceAndKeepsTheFile() async {
+        let (model, store) = await model(StoreSnapshot())
+        await model.save(recipe("r"), photo: Data([1, 2, 3]))
+        #expect(model.recipes["r"]?.image == "r.jpg")
+        // An edit with no photo keeps it; an edit that removes it drops the reference only.
+        var edited = recipe("r")
+        edited.name = "Başka"
+        await model.save(edited, photo: nil)
+        #expect(model.recipes["r"]?.image == "r.jpg")
+        await model.save(edited, photo: nil, removePhoto: true)
+        #expect(model.recipes["r"]?.image == nil)
+        #expect(await store.recipeSaves.last?.image == nil)
+        #expect(await store.images["r.jpg"] == Data([1, 2, 3]))
+    }
+
     @Test func readOnlyFileBlocksEdits() async {
         let (model, store) = await model(StoreSnapshot(readOnly: ["pantry.json": ReadOnlyReason.newerVersion]))
         await model.setPresent("x", true)

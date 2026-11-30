@@ -451,20 +451,23 @@ final class AppModel {
     /// `photo` is already scaled JPEG (`PhotoScaler`).
     /// False when the recipe was not saved (file blocked or disk failure); `message` says why.
     @discardableResult
-    func save(_ recipe: Recipe, photo: Data?) async -> Bool {
+    /// `removePhoto` drops the recipe's photo reference (the file in `images/` stays; the app never deletes it).
+    func save(_ recipe: Recipe, photo: Data?, removePhoto: Bool = false) async -> Bool {
         guard !isBlocked(FolderLayout.recipePath(recipe.id)) else { return false }
         var recipe = recipe
+        let dropsPhoto = removePhoto && photo == nil
+        if dropsPhoto { recipe.image = nil }
         // Never earlier than the recipe it replaces: a file written by a faster clock must not win over this edit.
         recipe.updated = stamp(after: recipes[recipe.id]?.updated)
         // A save without a photo keeps the one memory already has (an earlier save may have just stored it).
-        if recipe.image == nil, photo == nil, let kept = recipes[recipe.id]?.image { recipe.image = kept }
+        if !dropsPhoto, recipe.image == nil, photo == nil, let kept = recipes[recipe.id]?.image { recipe.image = kept }
         recipes[recipe.id] = recipe
         let toSave = recipe
         beginRecipeJob(recipe.id)
         return await serial { () -> Bool in
             var recipe = toSave
             // An earlier queued save may have stored a photo this one does not know about: keep it.
-            if recipe.image == nil, let kept = self.recipes[recipe.id]?.image { recipe.image = kept }
+            if !dropsPhoto, recipe.image == nil, let kept = self.recipes[recipe.id]?.image { recipe.image = kept }
             do {
                 if let photo {
                     recipe.image = try await self.store.saveImage(photo, recipeId: recipe.id)
