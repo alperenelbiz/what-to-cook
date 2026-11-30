@@ -312,6 +312,23 @@ struct AppModelTests {
         #expect(model.ingredients["a"]?.name == "Maydanoz")
     }
 
+    @Test func failedUpdateDoesNotUndoLaterEdit() async {
+        let (model, store) = await model(StoreSnapshot(ingredients: IngredientsFile(ingredients: [ingredient("a", "Maydanoz")])))
+        await store.hold("ingredients")
+        await store.setFailOnce()
+        let first = Task { await model.updateIngredient(ingredient("a", "Dereotu")) }
+        await waitUntil { await store.heldCount == 1 }
+        // B is made from A's in-memory state, while A's save is still running.
+        let second = Task { await model.updateIngredient(ingredient("a", "Nane")) }
+        await waitUntil { model.ingredients["a"]?.name == "Nane" }
+        await store.release()
+        #expect(await first.value == false)
+        #expect(await second.value)
+        #expect(model.ingredients["a"]?.name == "Nane")
+        let last = await store.ingredientSaves.last
+        #expect(last?.ingredients.first { $0.id == "a" }?.name == "Nane")
+    }
+
     @Test func saveReportsFailureAndBlock() async {
         let (model, store) = await model(StoreSnapshot())
         await store.setFailSaves(true)

@@ -185,7 +185,7 @@ final class AppModel {
         changed.name = trimmed
         changed.changed = stamp(after: before?.changed)
         ingredients[changed.id] = changed
-        guard await saveIngredients(restore: before, id: changed.id) else { return false }
+        guard await saveIngredients(restore: before, id: changed.id, stamp: changed.changed) else { return false }
         return true
     }
 
@@ -202,7 +202,8 @@ final class AppModel {
     }
 
     @discardableResult
-    private func saveIngredients(rollback: String? = nil, restore: Ingredient? = nil, id: String? = nil) async -> Bool {
+    private func saveIngredients(rollback: String? = nil, restore: Ingredient? = nil, id: String? = nil,
+                                 stamp: Date? = nil) async -> Bool {
         await serial {
             var file = self.ingredientsFileInfo
             file.ingredients = Array(self.ingredients.values)
@@ -212,7 +213,8 @@ final class AppModel {
             } catch {
                 // Never saved: the caller must not hold an id that does not exist.
                 if let rollback { self.ingredients[rollback] = nil }
-                if let restore, let id { self.ingredients[id] = restore }
+                // Only this edit is undone: a later edit of the same ingredient (another stamp) stays.
+                if let restore, let id, self.ingredients[id]?.changed == stamp { self.ingredients[id] = restore }
                 await self.reload()
                 self.fail(error)
                 return false

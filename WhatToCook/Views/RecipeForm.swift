@@ -80,7 +80,10 @@ struct RecipeForm: View {
 
     // MARK: Validation
 
-    private var minutesInvalid: Bool { !minutes.isEmpty && Int(minutes.trimmingCharacters(in: .whitespaces)) == nil }
+    private var minutesInvalid: Bool {
+        let trimmed = minutes.trimmingCharacters(in: .whitespaces)
+        return !trimmed.isEmpty && Int(trimmed) == nil
+    }
     private func numberInvalid(_ text: String) -> Bool {
         !text.trimmingCharacters(in: .whitespaces).isEmpty && Self.number(text) == nil
     }
@@ -341,7 +344,9 @@ struct RecipeForm: View {
     }
 
     private static func number(_ text: String) -> Double? {
-        Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
+        guard let value = Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")),
+              value.isFinite else { return nil }
+        return value
     }
 
     private static func text(_ value: Double?) -> String {
