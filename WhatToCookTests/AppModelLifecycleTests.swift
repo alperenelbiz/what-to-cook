@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import WhatToCook
 
@@ -63,6 +64,45 @@ struct AppModelLifecycleTests {
         await edit.value
         let saved = await store.pantrySaves.last
         #expect(saved?.items["rice"]?.present == true)
+    }
+
+    // MARK: Fewer reloads, fewer reassignments
+
+    @Test func photoOnlyBurstDoesNotLoad() async {
+        let store = FakeStore(StoreSnapshot(), changes: ["images/x.jpg", "images/x.jpg"])
+        let model = AppModel(store: store, now: { Self.now })
+        await model.watch()
+        try? await Task.sleep(for: .milliseconds(600))
+        #expect(model.imageVersion("x") == 2)
+        #expect(await store.loadCount == 0)
+    }
+
+    @Test func mixedBurstLoadsOnce() async {
+        let store = FakeStore(StoreSnapshot(), changes: ["images/x.jpg", "recipes/a.json", "pantry.json"])
+        let model = AppModel(store: store, now: { Self.now })
+        await model.watch()
+        await waitUntil { await store.loadCount >= 1 }
+        try? await Task.sleep(for: .milliseconds(600))
+        #expect(await store.loadCount == 1)
+        #expect(model.imageVersion("x") == 1)
+    }
+
+    @Test func reloadWithoutChangesKeepsCollections() async {
+        var snapshot = StoreSnapshot()
+        snapshot.ingredients = IngredientsFile(ingredients: [Ingredient(id: "a", name: "Un", category: .carb, changed: Self.earlier)])
+        snapshot.pantry.items = ["a": PantryEntry(present: true, changed: Self.earlier)]
+        snapshot.shopping.items = [ShoppingItem(id: "m", ingredientId: "m", text: "Süt", changed: Self.earlier)]
+        snapshot.recipes = ["r": Recipe(id: "r", name: "Çorba", type: .main, lines: [], created: Self.earlier, updated: Self.earlier)]
+        let model = AppModel(store: FakeStore(snapshot), now: { Self.now })
+        await model.load()
+
+        let fired = Mutex(false)
+        withObservationTracking {
+            _ = model.recipes; _ = model.pantry; _ = model.ingredients; _ = model.shopping; _ = model.readOnly
+        } onChange: { fired.withLock { $0 = true } }
+        await model.load()
+        #expect(!fired.withLock { $0 })
+        #expect(model.recipes.count == 1)
     }
 }
 

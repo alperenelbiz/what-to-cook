@@ -105,18 +105,21 @@ final class AppModel {
     private func mergeIngredients(_ file: IngredientsFile) {
         ingredientsFileInfo = file
         let disk = Dictionary(file.ingredients.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-        ingredients = EntryMerge.merge(ingredients, disk)
+        let merged = EntryMerge.merge(ingredients, disk)
+        if ingredients != merged { ingredients = merged }
     }
 
     private func mergePantry(_ file: PantryFile) {
         pantryFileInfo = file
-        pantry = EntryMerge.merge(pantry, file.items)
+        let merged = EntryMerge.merge(pantry, file.items)
+        if pantry != merged { pantry = merged }
     }
 
     private func mergeShopping(_ file: ShoppingFile) {
         shoppingFileInfo = file
         let disk = Dictionary(file.items.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-        shopping = EntryMerge.merge(shopping, disk)
+        let merged = EntryMerge.merge(shopping, disk)
+        if shopping != merged { shopping = merged }
     }
 
     /// Blocks an edit of a read-only file and says why.
@@ -141,8 +144,9 @@ final class AppModel {
             // Recipes with a queued job keep the memory version (a pending delete stays deleted).
             var merged = snapshot.recipes.filter { pendingRecipes[$0.key] == nil }
             for id in pendingRecipes.keys { merged[id] = recipes[id] }
-            recipes = merged
-            readOnly = snapshot.readOnly
+            // Assign only on a difference (not through inout: that would notify observers anyway).
+            if recipes != merged { recipes = merged }
+            if readOnly != snapshot.readOnly { readOnly = snapshot.readOnly }
             // Only the load that settled a conflict reports it; a later empty list must not hide the notice.
             if let path = snapshot.conflictBackups.first {
                 message = "Bir tarifin iki farklı sürümü vardı; eski sürüm şuraya kaydedildi: \(path)"
@@ -170,6 +174,8 @@ final class AppModel {
         var scheduled = false
         for await path in store.changes() {
             noteImageChanged(path: path)
+            // A photo alone changes only its version; every other path (or one we cannot classify) reloads.
+            if path.hasPrefix(FolderLayout.imagesFolder + "/") { continue }
             if scheduled { continue }
             scheduled = true
             Task {

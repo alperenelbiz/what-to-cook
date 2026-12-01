@@ -18,8 +18,15 @@ actor FakeStore: RecipeStore {
     var holdNext: String?
     var held: [CheckedContinuation<Void, Never>] = []
     var loadOverride: StoreSnapshot?
+    /// How many times `load()` ran.
+    var loadCount = 0
+    /// Paths `changes()` yields (then the stream finishes).
+    nonisolated let changePaths: [String]
 
-    init(_ snapshot: StoreSnapshot = StoreSnapshot()) { self.snapshot = snapshot }
+    init(_ snapshot: StoreSnapshot = StoreSnapshot(), changes: [String] = []) {
+        self.snapshot = snapshot
+        self.changePaths = changes
+    }
 
     struct Failure: LocalizedError { var errorDescription: String? { "disk dolu" } }
 
@@ -27,6 +34,7 @@ actor FakeStore: RecipeStore {
     func setFailSaves(_ value: Bool) { failSaves = value }
 
     func load() async throws -> StoreSnapshot {
+        loadCount += 1
         if let stale = loadOverride { loadOverride = nil; return stale }
         return snapshot
     }
@@ -79,7 +87,13 @@ actor FakeStore: RecipeStore {
 
     nonisolated func imageURL(_ name: String) -> URL { URL(fileURLWithPath: "/images/\(name)") }
 
-    nonisolated func changes() -> AsyncStream<String> { AsyncStream { $0.finish() } }
+    nonisolated func changes() -> AsyncStream<String> {
+        let paths = changePaths
+        return AsyncStream { continuation in
+            paths.forEach { continuation.yield($0) }
+            continuation.finish()
+        }
+    }
 }
 
 @MainActor
