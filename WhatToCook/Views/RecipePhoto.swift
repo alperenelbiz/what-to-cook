@@ -13,27 +13,31 @@ struct RecipePhoto: View {
     @State private var picture: Image?
 
     var body: some View {
+        // A cache hit is read here, so a recycled row never flashes the placeholder.
+        let shown = picture ?? ThumbnailCache.get(cacheName)
         ZStack {
             Rectangle().fill(.quaternary)
-            if let picture {
-                picture.resizable().scaledToFill()
+            if let shown {
+                shown.resizable().scaledToFill()
             } else {
                 Image(systemName: placeholder).foregroundStyle(.secondary)
             }
         }
         .task(id: Key(url: url, version: version)) {
-            let key = ThumbnailKey(path: url?.path, version: version, maxPixels: maxPixels)
-            if let cached = ThumbnailCache.get(key) {
-                picture = Image(decorative: cached, scale: 1)
+            let name = cacheName
+            if let cached = ThumbnailCache.get(name) {
+                picture = cached
                 return
             }
             picture = nil
-            if let cg = await Self.load(url, maxPixels: maxPixels) {
-                ThumbnailCache.set(cg, for: key)
+            if let cg = await Self.load(url, maxPixels: maxPixels), !Task.isCancelled {
+                ThumbnailCache.set(cg, for: name)
                 picture = Image(decorative: cg, scale: 1)
             }
         }
     }
+
+    private var cacheName: NSString { "\(url?.path ?? "")|\(version)|\(maxPixels)" as NSString }
 
     private struct Key: Hashable { let url: URL?; let version: Int }
 
@@ -52,25 +56,20 @@ struct RecipePhoto: View {
 }
 
 /// Decoded thumbnails by file path, image version and pixel size, so a row that scrolls back in does not decode again.
-private nonisolated struct ThumbnailKey: Hashable {
-    let path: String?
-    let version: Int
-    let maxPixels: Int
-}
-
 private enum ThumbnailCache {
-    private final class Box { let key: ThumbnailKey; let image: CGImage; init(_ k: ThumbnailKey, _ i: CGImage) { key = k; image = i } }
+    private final class Box { let image: CGImage; init(_ i: CGImage) { image = i } }
     private static let cache: NSCache<NSString, Box> = {
         let cache = NSCache<NSString, Box>()
         cache.countLimit = 600
+        cache.totalCostLimit = 64 * 1024 * 1024
         return cache
     }()
 
-    private static func name(_ key: ThumbnailKey) -> NSString {
-        "\(key.path ?? "")|\(key.version)|\(key.maxPixels)" as NSString
+    static func get(_ name: NSString) -> Image? {
+        cache.object(forKey: name).map { Image(decorative: $0.image, scale: 1) }
     }
 
-    static func get(_ key: ThumbnailKey) -> CGImage? { cache.object(forKey: name(key))?.image }
-
-    static func set(_ image: CGImage, for key: ThumbnailKey) { cache.setObject(Box(key, image), forKey: name(key)) }
+    static func set(_ image: CGImage, for name: NSString) {
+        cache.setObject(Box(image), forKey: name, cost: image.width * image.height * 4)
+    }
 }

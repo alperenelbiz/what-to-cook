@@ -25,9 +25,9 @@ struct PantryView: View {
 
     private func isPresent(_ ingredient: Ingredient) -> Bool { model.pantry[ingredient.id]?.present == true }
 
-    private typealias Group = (category: IngredientCategory, items: [Ingredient], have: Int, all: Int)
+    private typealias CategoryGroup = (category: IngredientCategory, items: [Ingredient], have: Int, all: Int)
 
-    private func groups(live: [Ingredient]) -> [Group] {
+    private func groups(live: [Ingredient]) -> [CategoryGroup] {
         let query = TurkishText.fold(search)
         let byCategory = Dictionary(grouping: live, by: \.category)
         return IngredientCategory.allCases.compactMap { category in
@@ -81,7 +81,7 @@ struct PantryView: View {
         }
     }
 
-    private func categoryCard(_ group: Group) -> some View {
+    private func categoryCard(_ group: CategoryGroup) -> some View {
         let items = group.items
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
