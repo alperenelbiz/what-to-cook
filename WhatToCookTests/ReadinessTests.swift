@@ -89,6 +89,20 @@ struct ReadinessTests {
         #expect(result[1].1.map(\.name) == ["Sezar", "Köfte", "Menemen"])
     }
 
+    @Test func sectionsFromPrecomputedReadinessMatch() async throws {
+        let snapshot = try await FolderStore(folder: try fixtureCopy("folder-basic")).load()
+        let recipes = Array(snapshot.recipes.values)
+        let ings = Dictionary(uniqueKeysWithValues: snapshot.ingredients.ingredients.map { ($0.id, $0) })
+        let pan = snapshot.pantry.items
+        let scored = recipes.map { ($0, Readiness.of($0, ingredients: ings, pantry: pan)) }
+        for type in [nil] + RecipeType.allCases.map(Optional.some) {
+            let old = Readiness.sections(recipes, ingredients: ings, pantry: pan, type: type)
+            let new = Readiness.sections(scored, type: type)
+            #expect(old.map(\.0) == new.map(\.0))
+            #expect(old.map { $0.1.map(\.id) } == new.map { $0.1.map(\.id) })
+        }
+    }
+
     @Test func typeFilter() {
         let ings = ["a": ing("a")]
         let soup = recipe("1", "Mercimek", type: .soup, links: ["a"])

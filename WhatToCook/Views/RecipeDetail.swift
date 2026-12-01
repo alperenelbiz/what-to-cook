@@ -30,7 +30,7 @@ struct RecipeDetail: View {
         Readiness.lineGroups(recipe, ingredients: model.ingredients, pantry: model.pantry)
     }
     private var readiness: RecipeReadiness {
-        Readiness.of(recipe, ingredients: model.ingredients, pantry: model.pantry)
+        model.readiness(of: recipe)
     }
 
     static let sideWidth: CGFloat = 340

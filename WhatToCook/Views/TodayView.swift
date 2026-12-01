@@ -17,7 +17,7 @@ struct TodayView: View {
 
     private var readiness: [(recipe: Recipe, readiness: RecipeReadiness)] {
         recipes
-            .map { ($0, Readiness.of($0, ingredients: model.ingredients, pantry: model.pantry)) }
+            .map { ($0, model.readiness(of: $0)) }
             .sorted {
                 if $0.1.missing.count != $1.1.missing.count { return $0.1.missing.count < $1.1.missing.count }
                 return TurkishText.compare($0.0.name, $1.0.name) == .orderedAscending

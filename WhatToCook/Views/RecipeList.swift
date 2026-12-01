@@ -44,7 +44,7 @@ struct RecipeList: View {
     }
 
     @ViewBuilder private func list(_ model: AppModel) -> some View {
-        let sections = Readiness.sections(visible, ingredients: model.ingredients, pantry: model.pantry, type: type)
+        let sections = Readiness.sections(visible.map { ($0, model.readiness(of: $0)) }, type: type)
         if sections.isEmpty {
             if search.isEmpty {
                 ContentUnavailableView("Bu türde tarif yok", systemImage: "book")
@@ -57,7 +57,7 @@ struct RecipeList: View {
                     Section {
                         ForEach(entry.1) { recipe in
                             RecipeRow(recipe: recipe,
-                                      readiness: Readiness.of(recipe, ingredients: model.ingredients, pantry: model.pantry),
+                                      readiness: model.readiness(of: recipe),
                                       imageURL: recipe.image.map { model.imageURL($0) },
                                       imageVersion: model.imageVersion(recipe.id))
                                 .tag(recipe.id)
@@ -80,7 +80,7 @@ struct RecipeList: View {
 
     /// "Eksikleri listeye ekle" for a row whose recipe has missing ingredients not yet on the list for it.
     @ViewBuilder private func addMissingAction(_ recipe: Recipe, _ model: AppModel) -> some View {
-        let missing = Readiness.of(recipe, ingredients: model.ingredients, pantry: model.pantry).missing
+        let missing = model.readiness(of: recipe).missing
         if case .add = ShoppingRules.button(missing: missing, items: model.shopping, recipeId: recipe.id) {
             Button("Eksikleri listeye ekle", systemImage: "cart.badge.plus") {
                 Task { await model.addMissing(of: recipe.id) }

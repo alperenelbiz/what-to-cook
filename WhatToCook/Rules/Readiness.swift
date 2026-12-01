@@ -75,9 +75,13 @@ nonisolated enum Readiness {
     static func sections(_ recipes: [Recipe], ingredients: [String: Ingredient],
                          pantry: [String: PantryEntry],
                          type: RecipeType?) -> [(ReadinessSection, [Recipe])] {
-        let scored = recipes
-            .filter { type == nil || $0.type == type }
-            .map { ($0, Readiness.of($0, ingredients: ingredients, pantry: pantry)) }
+        sections(recipes.map { ($0, Readiness.of($0, ingredients: ingredients, pantry: pantry)) }, type: type)
+    }
+
+    /// Same as `sections(_:ingredients:pantry:type:)` for readiness that is already computed (`AppModel.readiness(of:)`).
+    static func sections(_ allScored: [(Recipe, RecipeReadiness)],
+                         type: RecipeType?) -> [(ReadinessSection, [Recipe])] {
+        let scored = allScored.filter { type == nil || $0.0.type == type }
         return ReadinessSection.allCases.compactMap { section in
             let members = scored
                 .filter { $0.1.section == section }

@@ -25,10 +25,13 @@ struct PantryView: View {
 
     private func isPresent(_ ingredient: Ingredient) -> Bool { model.pantry[ingredient.id]?.present == true }
 
-    private var groups: [(category: IngredientCategory, items: [Ingredient])] {
+    private typealias Group = (category: IngredientCategory, items: [Ingredient], have: Int, all: Int)
+
+    private func groups(live: [Ingredient]) -> [Group] {
         let query = TurkishText.fold(search)
+        let byCategory = Dictionary(grouping: live, by: \.category)
         return IngredientCategory.allCases.compactMap { category in
-            let all = live.filter { $0.category == category }
+            let all = byCategory[category] ?? []
             let shown = all.filter { ingredient in
                 switch filter {
                 case .all: true
@@ -37,13 +40,15 @@ struct PantryView: View {
                 }
             }.filter { query.isEmpty || TurkishText.fold($0.name).contains(query) }
             guard !shown.isEmpty else { return nil }
-            return (category, shown.sorted { TurkishText.compare($0.name, $1.name) == .orderedAscending })
+            return (category, shown.sorted { TurkishText.compare($0.name, $1.name) == .orderedAscending },
+                    all.filter(isPresent).count, all.count)
         }
     }
 
     var body: some View {
-        let groups = groups
-        Group {
+        let live = live
+        let groups = groups(live: live)
+        SwiftUI.Group {
             if live.isEmpty {
                 ContentUnavailableView {
                     Label("Kilerde malzeme yok", systemImage: "basket")
@@ -62,7 +67,7 @@ struct PantryView: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 200, maximum: 360), spacing: 20, alignment: .top)],
                               alignment: .leading, spacing: 24) {
                         ForEach(groups, id: \.category) { group in
-                            categoryCard(group.category, items: group.items)
+                            categoryCard(group)
                         }
                     }
                     .padding(24)
@@ -76,18 +81,17 @@ struct PantryView: View {
         }
     }
 
-    private func categoryCard(_ category: IngredientCategory, items: [Ingredient]) -> some View {
-        let all = live.filter { $0.category == category }
-        let have = all.filter(isPresent).count
+    private func categoryCard(_ group: Group) -> some View {
+        let items = group.items
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(category.title).font(.headline)
+                Text(group.category.title).font(.headline)
                 Spacer()
-                Text("\(have) / \(all.count)").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                Text("\(group.have) / \(group.all)").font(.footnote).foregroundStyle(.secondary).monospacedDigit()
             }
             .padding(.horizontal, 4)
             .accessibilityElement(children: .combine)
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, ingredient in
                     if index > 0 { Divider().padding(.leading, 38) }
                     row(ingredient)
@@ -99,7 +103,7 @@ struct PantryView: View {
 
     private func row(_ ingredient: Ingredient) -> some View {
         let present = isPresent(ingredient)
-        let used = present ? [] : Readiness.usage(of: ingredient.id, in: Array(model.recipes.values))
+        let used = present ? [] : model.usage(of: ingredient.id)
         return VStack(alignment: .leading, spacing: 1) {
             Toggle(isOn: Binding(get: { present },
                                  set: { value in Task { await model.setPresent(ingredient.id, value) } })) {

@@ -16,10 +16,11 @@ struct PhonePantryList: View {
 
     private func isPresent(_ ingredient: Ingredient) -> Bool { model.pantry[ingredient.id]?.present == true }
 
-    private var groups: [(category: IngredientCategory, items: [Ingredient], have: Int, all: Int)] {
+    private func groups(live: [Ingredient]) -> [(category: IngredientCategory, items: [Ingredient], have: Int, all: Int)] {
         let query = TurkishText.fold(search)
+        let byCategory = Dictionary(grouping: live, by: \.category)
         return IngredientCategory.allCases.compactMap { category in
-            let all = live.filter { $0.category == category }
+            let all = byCategory[category] ?? []
             let shown = all.filter { ingredient in
                 switch filter {
                 case .all: true
@@ -34,7 +35,8 @@ struct PhonePantryList: View {
     }
 
     var body: some View {
-        let groups = groups
+        let live = live
+        let groups = groups(live: live)
         Group {
             if live.isEmpty {
                 ContentUnavailableView {
@@ -87,7 +89,7 @@ struct PhonePantryList: View {
 
     private func row(_ ingredient: Ingredient) -> some View {
         let present = isPresent(ingredient)
-        let used = present ? [] : Readiness.usage(of: ingredient.id, in: Array(model.recipes.values))
+        let used = present ? [] : model.usage(of: ingredient.id)
         let line = PantryView.usageLine(used)
         return Toggle(isOn: Binding(get: { present },
                                     set: { value in Task { await model.setPresent(ingredient.id, value) } })) {
