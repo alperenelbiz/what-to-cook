@@ -48,6 +48,21 @@ nonisolated enum CoordinatedFiles {
         return data
     }
 
+    /// The contents of the files `names` (plain names in `folder`), read inside one reading coordination of the folder,
+    /// which covers the files in it. A file that is missing, or that cannot be read, is absent from the result: the
+    /// caller reads it alone with `read`, which says why. Throws only when the coordination fails. It checks no
+    /// placeholder and no cloud-only state: the caller leaves those names out (a coordinated read of a cloud-only file
+    /// waits for its download).
+    static func readAll(in folder: URL, names: [String]) throws -> [String: Data] {
+        try coordinate(reading: folder) { folder in
+            var contents: [String: Data] = [:]
+            for name in names where !name.isEmpty && !name.contains("/") {
+                if let data = try? Data(contentsOf: folder.appending(path: name)) { contents[name] = data }
+            }
+            return contents
+        }
+    }
+
     /// Replaces the whole file, atomically. It never makes a folder: when the folder is gone the write fails, so a file is
     /// never put where the owner did not choose. Only `makeFolder` makes one.
     static func write(_ data: Data, to url: URL) throws {

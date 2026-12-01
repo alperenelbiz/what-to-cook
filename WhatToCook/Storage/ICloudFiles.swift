@@ -1,5 +1,18 @@
 import Foundation
 
+/// One name of a folder's listing with what the store needs to know about it without reading it.
+nonisolated struct FolderEntry: Sendable, Equatable {
+    /// The name in the folder; a placeholder keeps its `.<name>.icloud` name.
+    let name: String
+    /// The content modification date; nil when unknown.
+    let modified: Date?
+    /// The size in bytes; nil when unknown (a folder, or no answer).
+    let size: Int?
+    /// Whether iCloud keeps the file under its real name with no content on this device: the same rule as
+    /// `ICloudFiles.isCloudOnly` (always false on the Mac).
+    let cloudOnly: Bool
+}
+
 /// The files of the folder that iCloud keeps only in the cloud. iCloud Drive on the iPhone does not download a folder's
 /// files by itself: each is a placeholder `.<name>.icloud` until it is asked for. At a load the store asks once for every
 /// placeholder of a known file; the presenter reports each file when it arrives, and it is read then. Until then the
@@ -26,6 +39,49 @@ nonisolated enum ICloudFiles {
     /// The names in `folder`, hidden ones included; none when it cannot be listed.
     static func listing(of folder: URL) -> [String] {
         (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+    }
+
+    /// The resource keys `entries` fetches with the names. The downloading status only on the iPhone: on the Mac
+    /// `isCloudOnly` is always false, and every ubiquitous key costs a lookup per file (about 270 ms for 400 recipes in
+    /// iCloud Drive, against 28 ms for the date and size alone, measured 2026-12-01).
+    private static let entryKeys: [URLResourceKey] = {
+        #if os(iOS)
+        [.contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey]
+        #else
+        [.contentModificationDateKey, .fileSizeKey]
+        #endif
+    }()
+
+    /// Every name in `folder` (hidden ones included, as `listing`) with its date, size and cloud-only state, from one
+    /// directory listing; none when it cannot be listed. A value that cannot be had is nil (cloud-only: false).
+    static func entries(of folder: URL) -> [FolderEntry] {
+        listed(folder, keys: entryKeys).map { url, values in
+            FolderEntry(name: url.lastPathComponent, modified: values?.contentModificationDate, size: values?.fileSize,
+                        cloudOnly: isCloudOnly(values))
+        }
+    }
+
+    /// The names in `folder` iCloud reports with unresolved conflict versions, from one directory listing. A file that
+    /// is not ubiquitous has none.
+    @Sendable static func conflicted(in folder: URL) -> Set<String> {
+        Set(listed(folder, keys: [.ubiquitousItemHasUnresolvedConflictsKey]).compactMap { url, values in
+            values?.ubiquitousItemHasUnresolvedConflicts == true ? url.lastPathComponent : nil
+        })
+    }
+
+    private static func listed(_ folder: URL, keys: [URLResourceKey]) -> [(URL, URLResourceValues?)] {
+        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys,
+                                                                 options: [])) ?? []
+        return urls.map { ($0, try? $0.resourceValues(forKeys: Set(keys))) }
+    }
+
+    /// `isCloudOnly` for values already fetched: not downloaded (a file that is not ubiquitous has no status).
+    private static func isCloudOnly(_ values: URLResourceValues?) -> Bool {
+        #if os(iOS)
+        values?.ubiquitousItemDownloadingStatus == .notDownloaded
+        #else
+        false
+        #endif
     }
 
     /// Whether iCloud keeps the file under its real name with no content on this device (a "dataless" file: its

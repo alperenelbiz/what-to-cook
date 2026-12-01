@@ -28,6 +28,14 @@ actor FolderStore: RecipeStore {
     private let resolver: ConflictResolver
     /// The files the last load found only in iCloud, by relative path: one that is read in a later load has arrived.
     private var waiting: Set<String> = []
+    /// What the last load made of each recipe file it read in the batch, by file name, with the file's date and size at
+    /// that load. A file of the same name, date and size at the next load is not read again: its recipe or its
+    /// read-only reason is reused. A file that was settled, read alone, cloud-only or is gone is not kept.
+    private var recipeCache: [String: CachedRecipe] = [:]
+    #if DEBUG
+    /// The recipe files read and decoded since init (tests only).
+    private(set) var recipeReads = 0
+    #endif
 
     /// `resolver` is the `NSFileVersion` plumbing; tests pass a fake, since a real conflict needs two devices.
     init(folder: URL, now: @escaping @Sendable () -> Date = Date.init, resolver: ConflictResolver = .files) {
@@ -50,23 +58,19 @@ actor FolderStore: RecipeStore {
         backups = []
         let recipesURL = folder.appending(path: FolderLayout.recipesFolder)
         Self.requestDownloads(in: folder, isKnown: ICloudFiles.isKnownInFolder)
-        Self.requestDownloads(in: recipesURL, isKnown: ICloudFiles.isKnownInRecipes)
+        // One listing of `recipes/` serves the download requests and the reads below.
+        let entries = ICloudFiles.entries(of: recipesURL)
+        let cloudOnly = Set(entries.filter(\.cloudOnly).map(\.name))
+        ICloudFiles.request(folder: recipesURL, names: entries.map(\.name), isKnown: ICloudFiles.isKnownInRecipes,
+                            download: { try? FileManager.default.startDownloadingUbiquitousItem(at: $0) },
+                            cloudOnly: { cloudOnly.contains($0.lastPathComponent) })
 
         var snapshot = StoreSnapshot()
         snapshot.ingredients = readEntryFile(FolderLayout.ingredientsName, merge: Self.mergedIngredients) ?? IngredientsFile()
         snapshot.pantry = readEntryFile(FolderLayout.pantryName, merge: Self.mergedPantry) ?? PantryFile()
         snapshot.shopping = readEntryFile(FolderLayout.shoppingName, merge: Self.mergedShopping) ?? ShoppingFile()
 
-        for name in ICloudFiles.listing(of: recipesURL).sorted() {
-            if let real = ICloudFiles.placeholders(in: [name], isKnown: ICloudFiles.isKnownInRecipes).first {
-                // A recipe of the same name that is on disk too is read below, and its reason, if any, replaces this one.
-                let path = "\(FolderLayout.recipesFolder)/\(real)"
-                if !existing.contains(path) { readOnly[path] = ReadOnlyReason.notDownloaded }
-                continue
-            }
-            guard let id = FolderLayout.recipeID(ofFileNamed: name) else { continue }
-            if let recipe = readRecipe(id: id) { snapshot.recipes[id] = recipe }
-        }
+        snapshot.recipes = loadRecipes(entries, in: recipesURL)
         snapshot.readOnly = readOnly
         snapshot.conflictBackups = backups
         noteStep(of: snapshot)
@@ -118,6 +122,96 @@ actor FolderStore: RecipeStore {
         return file
     }
 
+    /// The recipes of `recipes/` from its listing, in name order (a placeholder sorts before its real name):
+    /// - a placeholder, or a file iCloud keeps only in the cloud: read-only (`notDownloaded`), never read;
+    /// - a file iCloud reports with conflict versions: settled, then read alone (`readRecipe`), whatever the cache says;
+    /// - a file of the same name, date and size as at the last load: its cached recipe or read-only reason;
+    /// - any other recipe file: read with the others in one coordination of the folder, then decoded as `read` does. One
+    ///   the batch could not read (gone since the listing, or unreadable) is read alone, which says why. While a recipe
+    ///   is only in iCloud there is no batch: each file is read alone.
+    private func loadRecipes(_ entries: [FolderEntry], in recipesURL: URL) -> [String: Recipe] {
+        let flagged = resolver.conflicted(recipesURL)
+        let previous = recipeCache
+        recipeCache = [:]
+        var recipes: [String: Recipe] = [:]
+        var batch: [(entry: FolderEntry, id: String)] = []
+        for entry in entries.sorted(by: { $0.name < $1.name }) {
+            if let real = ICloudFiles.placeholders(in: [entry.name], isKnown: ICloudFiles.isKnownInRecipes).first {
+                // A recipe of the same name that is on disk too is read below, and its reason, if any, replaces this one.
+                let path = "\(FolderLayout.recipesFolder)/\(real)"
+                if !existing.contains(path) { readOnly[path] = ReadOnlyReason.notDownloaded }
+                continue
+            }
+            guard let id = FolderLayout.recipeID(ofFileNamed: entry.name) else { continue }
+            let path = FolderLayout.recipePath(id)
+            if flagged.contains(entry.name) {
+                if let recipe = readRecipe(id: id) { recipes[id] = recipe }
+            } else if entry.cloudOnly {
+                // As `read` does for a cloud-only file: asked for once more, read-only, not read.
+                try? FileManager.default.startDownloadingUbiquitousItem(at: folder.appending(path: path))
+                existing.insert(path)
+                readOnly[path] = ReadOnlyReason.notDownloaded
+            } else if let cached = previous[entry.name], cached.matches(entry) {
+                recipeCache[entry.name] = cached
+                if let recipe = apply(cached.outcome, path: path) { recipes[id] = recipe }
+            } else {
+                batch.append((entry, id))
+            }
+        }
+        guard !batch.isEmpty else { return recipes }
+        // While any recipe is only in iCloud, the folder is not read in one coordination: a coordinated read of a folder
+        // may wait for its cloud-only files to download (with no end when there is no connection), so each file is read
+        // alone, as `read` does. A failed coordination reads nothing here either: every file is then read alone below.
+        let away = entries.contains { entry in
+            entry.cloudOnly || !ICloudFiles.placeholders(in: [entry.name], isKnown: ICloudFiles.isKnownInRecipes).isEmpty
+        }
+        let contents = away ? [:] : (try? CoordinatedFiles.readAll(in: recipesURL, names: batch.map(\.entry.name))) ?? [:]
+        for (entry, id) in batch {
+            guard let data = contents[entry.name] else {
+                if let recipe = readAlone(id: id) { recipes[id] = recipe }
+                continue
+            }
+            let outcome = decodedRecipe(data, id: id)
+            if let modified = entry.modified, let size = entry.size {
+                recipeCache[entry.name] = CachedRecipe(modified: modified, size: size, outcome: outcome)
+            }
+            if let recipe = apply(outcome, path: FolderLayout.recipePath(id)) { recipes[id] = recipe }
+        }
+        return recipes
+    }
+
+    /// What a recipe file's bytes make: the recipe, or why the file is read-only (the rules of `read` and
+    /// `readRecipe`: a `version` above 1, malformed JSON or a decode error, an id that is not the file's name).
+    private func decodedRecipe(_ data: Data, id: String) -> RecipeOutcome {
+        countRecipeRead()
+        do {
+            let recipe = try Self.decodeChecked(Recipe.self, from: data)
+            // Saving it would write another file than the one read: never rewrite it.
+            return recipe.id == id ? .recipe(recipe) : .readOnly(ReadOnlyReason.unreadable)
+        } catch {
+            return .readOnly(Self.reason(error))
+        }
+    }
+
+    /// Records a recipe file read from disk (now or at an earlier load, unchanged since) as `read` does; its recipe.
+    private func apply(_ outcome: RecipeOutcome, path: String) -> Recipe? {
+        existing.insert(path)
+        switch outcome {
+        case .recipe(let recipe):
+            readOnly[path] = nil
+            return recipe
+        case .readOnly(let reason):
+            readOnly[path] = reason
+            return nil
+        }
+    }
+
+    private func countRecipeRead() {
+        #if DEBUG
+        recipeReads += 1
+        #endif
+    }
+
     /// Reads one recipe file after settling its conflict versions. Nil when it is read-only (then recorded). A backup
     /// written for a losing version is added to `backups`; a version of a newer `version` makes the file read-only.
     private func readRecipe(id: String) -> Recipe? {
@@ -129,12 +223,19 @@ actor FolderStore: RecipeStore {
             return Self.recipeConflictPlan(versions.map(\.data))
         }, now())
         if let backup, let backupPath = relativePath(of: backup) { backups.append(backupPath) }
-        let recipe = read(Recipe.self, path: path)
+        let recipe = readAlone(id: id)
         if newer {
             readOnly[path] = ReadOnlyReason.newerVersion
             return nil
         }
-        guard let recipe else { return nil }
+        return recipe
+    }
+
+    /// Reads one recipe file in its own coordination. Nil when there is none or it is read-only (then recorded).
+    private func readAlone(id: String) -> Recipe? {
+        let path = FolderLayout.recipePath(id)
+        countRecipeRead()
+        guard let recipe = read(Recipe.self, path: path) else { return nil }
         guard recipe.id == id else {
             // Saving it would write another file than the one read: never rewrite it.
             readOnly[path] = ReadOnlyReason.unreadable
@@ -408,6 +509,22 @@ actor FolderStore: RecipeStore {
     }
 }
 
+/// What one recipe file made at a load: its recipe, or the reason it is read-only.
+nonisolated enum RecipeOutcome: Sendable, Equatable {
+    case recipe(Recipe)
+    case readOnly(String)
+}
+
+/// A recipe file's outcome with the date and size its file had when it was read.
+nonisolated struct CachedRecipe: Sendable {
+    let modified: Date
+    let size: Int
+    let outcome: RecipeOutcome
+
+    /// Whether `entry` is the same file unchanged: same date and size (the name is the cache key).
+    func matches(_ entry: FolderEntry) -> Bool { entry.modified == modified && entry.size == size }
+}
+
 /// The `NSFileVersion` plumbing of `FolderStore`: thin, so the decisions stay in pure functions. Tests pass a fake that
 /// calls the decision with chosen versions, since a real conflict version needs two devices.
 nonisolated struct ConflictResolver: Sendable {
@@ -415,8 +532,11 @@ nonisolated struct ConflictResolver: Sendable {
     var settle: @Sendable (_ url: URL, _ plan: ([(date: Date, data: Data)]) -> ConflictPlan, _ now: Date) throws -> URL?
     /// Merges an entry file's versions (nil from the merge: leave them); true when merged.
     var merge: @Sendable (_ url: URL, _ merge: ([Data]) -> Data?) throws -> Bool
+    /// The names of the files in a folder with unresolved conflict versions: only those are settled at a load.
+    var conflicted: @Sendable (_ folder: URL) -> Set<String>
 
     static let files = ConflictResolver(
         settle: { url, plan, now in try CoordinatedFiles.settleConflicts(of: url, plan: plan, backupsAt: now) },
-        merge: { url, merge in try CoordinatedFiles.mergeConflicts(of: url, merge: merge) })
+        merge: { url, merge in try CoordinatedFiles.mergeConflicts(of: url, merge: merge) },
+        conflicted: ICloudFiles.conflicted(in:))
 }

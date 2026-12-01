@@ -196,4 +196,16 @@ struct CoordinatedFilesTests {
         #expect(throws: FileError.notDownloaded) { try CoordinatedFiles.removeChecked(file, cloudOnly: cloudOnly) }
         #expect(try Data(contentsOf: file) == bytes)
     }
+    /// One coordination for many files: every file that exists is returned with its bytes; a missing one is absent.
+    @Test func readAllReturnsEveryExistingFile() throws {
+        let dir = tempDir()
+        try Data("one".utf8).write(to: dir.appending(path: "a.json"))
+        try Data("two".utf8).write(to: dir.appending(path: "b.json"))
+        try Data("not asked".utf8).write(to: dir.appending(path: "c.json"))
+        let read = try CoordinatedFiles.readAll(in: dir, names: ["a.json", "b.json", "missing.json"])
+        #expect(read.count == 2)
+        #expect(read["a.json"] == (try Data(contentsOf: dir.appending(path: "a.json"))))
+        #expect(read["b.json"] == (try Data(contentsOf: dir.appending(path: "b.json"))))
+        #expect(read["missing.json"] == nil)
+    }
 }

@@ -59,4 +59,18 @@ struct ICloudFilesTests {
         #expect(!ICloudFiles.isCloudOnly(tempDir().appending(path: "gone.json")))
     }
     #endif
+
+    /// One listing with what the store needs per file: placeholders keep their `.icloud` name, as `listing` does.
+    @Test func entriesListEveryNameWithDateAndSize() throws {
+        let dir = tempDir()
+        try Data("12345".utf8).write(to: dir.appending(path: "a.json"))
+        try Data().write(to: dir.appending(path: ".b.json.icloud"))
+        let date = Date(timeIntervalSince1970: 1_796_119_200)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: dir.appending(path: "a.json").path)
+        let entries = ICloudFiles.entries(of: dir).sorted { $0.name < $1.name }
+        #expect(entries.map(\.name) == ICloudFiles.listing(of: dir).sorted())
+        try #require(entries.map(\.name) == [".b.json.icloud", "a.json"])
+        #expect(entries[1] == FolderEntry(name: "a.json", modified: date, size: 5, cloudOnly: false))
+        #expect(ICloudFiles.entries(of: dir.appending(path: "gone")).isEmpty)
+    }
 }

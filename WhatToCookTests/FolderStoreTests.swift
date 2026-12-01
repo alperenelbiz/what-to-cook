@@ -425,6 +425,9 @@ struct FolderStoreTests {
                 guard let merged = merge([try Data(contentsOf: url), extra]) else { return false }
                 try merged.write(to: url)
                 return true
+            },
+            conflicted: { folder in
+                UserFolder.isSameFolder(folder, target.deletingLastPathComponent()) ? [target.lastPathComponent] : []
             })
     }
 
@@ -485,6 +488,137 @@ struct FolderStoreTests {
         #expect(snapshot.pantry.items[Self.maydanoz]?.present == true)
         #expect(snapshot.pantry.items[Self.mercimek]?.present == true)
         #expect(snapshot.readOnly.isEmpty); #expect(snapshot.conflictBackups.isEmpty)
+    }
+
+    // MARK: Incremental loading
+
+    /// The recipe of `id` in `folder` as bytes, with `edit` applied, encoded as the app writes it.
+    private func editedRecipe(_ folder: URL, id: String, _ edit: (inout Recipe) -> Void) throws -> Data {
+        var recipe = try ModelCoding.decoder().decode(Recipe.self,
+                                                       from: Data(contentsOf: folder.appending(path: "recipes/\(id).json")))
+        edit(&recipe)
+        return try FolderStore.encode(recipe)
+    }
+
+    @Test func secondLoadReadsNoUnchangedRecipe() async throws {
+        let store = store(try fixtureCopy("folder-basic"))
+        let first = try await store.load()
+        let reads = await store.recipeReads
+        #expect(reads == 2)
+        let second = try await store.load()
+        #expect(await store.recipeReads == reads)
+        #expect(second == first)
+    }
+
+    /// The other device rewrites a recipe with the same byte length: its modification date is later, so it is read again.
+    @Test func editedFileIsReread() async throws {
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        let file = folder.appending(path: "recipes/\(Self.kofte).json")
+        _ = try await store.load()
+        let reads = await store.recipeReads
+        let before = try Data(contentsOf: file)
+        // "köftesi" → "köftesI": one byte for one byte.
+        let after = Data(String(decoding: before, as: UTF8.self)
+            .replacingOccurrences(of: "Mercimek köftesi", with: "Mercimek köftesI").utf8)
+        #expect(after.count == before.count && after != before)
+        try after.write(to: file)
+        let later = try #require(try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        try FileManager.default.setAttributes([.modificationDate: later.addingTimeInterval(60)], ofItemAtPath: file.path)
+        let snapshot = try await store.load()
+        #expect(await store.recipeReads == reads + 1)
+        #expect(snapshot.recipes[Self.kofte]?.name == "Mercimek köftesI")
+        #expect(snapshot.recipes[Self.corba]?.name == "Mercimek çorbası")
+    }
+
+    @Test func deletedFileDisappears() async throws {
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        _ = try await store.load()
+        let reads = await store.recipeReads
+        try FileManager.default.removeItem(at: folder.appending(path: "recipes/\(Self.corba).json"))
+        let snapshot = try await store.load()
+        #expect(Set(snapshot.recipes.keys) == [Self.kofte])
+        #expect(snapshot.readOnly.isEmpty)
+        #expect(await store.recipeReads == reads)
+        // Its file is gone: a save creates it again (a file that arrived meanwhile would not be replaced).
+        let recipe = Recipe(id: Self.corba, name: "Yeni", type: .soup, created: Self.now, updated: Self.now)
+        try await store.saveRecipe(recipe)
+    }
+
+    @Test func addedFileAppears() async throws {
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        _ = try await store.load()
+        let reads = await store.recipeReads
+        let added = "7a6f0c2e-5d1b-4e8a-b3c4-2a1b0c9d8e03"
+        try editedRecipe(folder, id: Self.corba) { $0.id = added; $0.name = "Yayla çorbası" }
+            .write(to: folder.appending(path: "recipes/\(added).json"))
+        let snapshot = try await store.load()
+        #expect(snapshot.recipes.count == 3)
+        #expect(snapshot.recipes[added]?.name == "Yayla çorbası")
+        #expect(await store.recipeReads == reads + 1)
+    }
+
+    /// A malformed recipe, a newer one and one whose id is not its file name stay read-only on the second load, which
+    /// does not read them again.
+    @Test func readOnlyStaysReadOnlyWhenUnchanged() async throws {
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        try Data("not json".utf8).write(to: folder.appending(path: "recipes/r-bad.json"))
+        try recipeData(updated: 0, version: 2).write(to: folder.appending(path: "recipes/r-newer.json"))
+        try recipeData(updated: 0).write(to: folder.appending(path: "recipes/r-other.json"))
+        let expected = ["recipes/r-bad.json": ReadOnlyReason.unreadable, "recipes/r-newer.json": ReadOnlyReason.newerVersion,
+                        "recipes/r-other.json": ReadOnlyReason.unreadable]
+        let first = try await store.load()
+        #expect(first.readOnly == expected)
+        let reads = await store.recipeReads
+        let second = try await store.load()
+        #expect(second.readOnly == expected)
+        #expect(Set(second.recipes.keys) == [Self.corba, Self.kofte])
+        #expect(await store.recipeReads == reads)
+        await #expect(throws: FileError.notRewritable(newerVersion: false)) { try await store.deleteRecipe(id: "r-bad") }
+        await #expect(throws: FileError.notRewritable(newerVersion: true)) { try await store.deleteRecipe(id: "r-newer") }
+        #expect(try Data(contentsOf: folder.appending(path: "recipes/r-bad.json")) == Data("not json".utf8))
+    }
+
+    /// A recipe that gains an iCloud conflict between two loads, its file unchanged here: the flagged set, not the
+    /// cache, decides. It is settled, and the backup is reported.
+    @Test func conflictedUnchangedFileIsSettled() async throws {
+        let folder = try fixtureCopy("folder-basic"), file = folder.appending(path: "recipes/\(Self.kofte).json")
+        let extra = try editedRecipe(folder, id: Self.kofte) { $0.name = "Mercimek köftesi (öteki cihaz)"; $0.updated = Self.now }
+        let flagged = ResolverCalls(), base = fakeResolver(for: file, extra: extra, now: Self.now)
+        let resolver = ConflictResolver(
+            settle: { url, plan, now in flagged.settled(url.lastPathComponent); return try base.settle(url, plan, now) },
+            merge: base.merge,
+            conflicted: { folder in flagged.isOn ? base.conflicted(folder) : [] })
+        let store = FolderStore(folder: folder, now: { Self.now }, resolver: resolver)
+        let first = try await store.load()
+        #expect(first.conflictBackups.isEmpty)
+        #expect(flagged.settledNames.isEmpty)
+        flagged.isOn = true
+        let second = try await store.load()
+        #expect(flagged.settledNames == [file.lastPathComponent])
+        let backup = "recipes/" + CoordinatedFiles.conflictName(for: file, at: Self.now)
+        #expect(second.conflictBackups == [backup])
+        #expect(second.recipes[Self.kofte]?.name == "Mercimek köftesi (öteki cihaz)")
+        #expect(second.readOnly.isEmpty)
+    }
+
+    /// A placeholder that appears between two loads is read-only, left out of `recipes`, and never read; the unchanged
+    /// recipe is not read again, the added one is.
+    @Test func cloudOnlyIsNotRead() async throws {
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        _ = try await store.load()
+        let reads = await store.recipeReads
+        try FileManager.default.removeItem(at: folder.appending(path: "recipes/\(Self.corba).json"))
+        try Data().write(to: folder.appending(path: "recipes/.\(Self.corba).json.icloud"))
+        // A recipe added in the same load is still read (each file alone while a recipe is away).
+        let added = "7a6f0c2e-5d1b-4e8a-b3c4-2a1b0c9d8e03"
+        try editedRecipe(folder, id: Self.kofte) { $0.id = added }.write(to: folder.appending(path: "recipes/\(added).json"))
+        let snapshot = try await store.load()
+        #expect(snapshot.readOnly == ["recipes/\(Self.corba).json": ReadOnlyReason.notDownloaded])
+        #expect(Set(snapshot.recipes.keys) == [Self.kofte, added])
+        #expect(await store.recipeReads == reads + 1)
+        await #expect(throws: FileError.notRewritable(newerVersion: false)) {
+            try await store.saveRecipe(Recipe(id: Self.corba, name: "X", type: .soup, created: Self.now, updated: Self.now))
+        }
     }
 
     // MARK: Changes
@@ -719,4 +853,20 @@ struct FolderStoreTests {
         #expect(CGImageDestinationFinalize(destination))
         return data as Data
     }
+}
+
+/// What a test resolver was asked, and whether its conflict flag is on.
+final class ResolverCalls: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+    private var names: [String] = []
+
+    var isOn: Bool {
+        get { lock.withLock { on } }
+        set { lock.withLock { on = newValue } }
+    }
+
+    var settledNames: [String] { lock.withLock { names } }
+
+    func settled(_ name: String) { lock.withLock { names.append(name) } }
 }
