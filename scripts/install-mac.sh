@@ -76,4 +76,8 @@ if ! mv "$APP.new" "$APP"; then
   exit 1
 fi
 rm -rf "$APP.old"
+# ditto keeps the build's dates, so Finder and the Dock can keep a stale (blank) icon for the replaced bundle:
+# give the bundle a new date and register it again with LaunchServices.
+touch "$APP"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" || true
 echo "installed $APP"
