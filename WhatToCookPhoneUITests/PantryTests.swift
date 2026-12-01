@@ -23,13 +23,14 @@ final class PantryTests: PhoneUITestCase {
         XCTAssertTrue(maydanoz.waitForNonExistence(timeout: 10))
     }
 
-    func testMissingShowsRecipes() throws {
+    /// 2026-12-01: a missing ingredient no longer names the recipes that use it.
+    func testMissingShowsNoRecipes() throws {
         let app = launch(["-tab", "pantry"])
         XCTAssertTrue(app.switches["pantry-Maydanoz"].waitForExistence(timeout: 10))
         let row = pantryRow(app, "Maydanoz")
         let note = row.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS 'Kullanan tarif: Mercimek köftesi'")).firstMatch
-        XCTAssertTrue(note.exists)
+            .matching(NSPredicate(format: "label CONTAINS 'Kullanan tarif'")).firstMatch
+        XCTAssertFalse(note.exists)
     }
 
     func testDeleteLinkedIngredientRefused() throws {

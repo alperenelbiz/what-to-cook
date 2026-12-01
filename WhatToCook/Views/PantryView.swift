@@ -91,7 +91,10 @@ struct PantryView: View {
             }
             .padding(.horizontal, 4)
             .accessibilityElement(children: .combine)
-            LazyVStack(alignment: .leading, spacing: 0) {
+            // A plain stack: a lazy one nested in the LazyVGrid made SwiftUI re-measure and re-hit-test the rows on
+            // every scroll step (Time Profiler, 2026-12-01: ~60% of main-thread time in LazyStack placement). The grid
+            // already creates cards lazily, and the rows are light.
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, ingredient in
                     if index > 0 { Divider().padding(.leading, 38) }
                     row(ingredient)
@@ -103,7 +106,7 @@ struct PantryView: View {
 
     private func row(_ ingredient: Ingredient) -> some View {
         let present = isPresent(ingredient)
-        let used = present ? [] : model.usage(of: ingredient.id)
+        // No "used by" line under a missing ingredient (2026-12-01).
         return VStack(alignment: .leading, spacing: 1) {
             Toggle(isOn: Binding(get: { present },
                                  set: { value in Task { await model.setPresent(ingredient.id, value) } })) {
@@ -115,9 +118,6 @@ struct PantryView: View {
             .pantryToggleStyle()
             .tint(Palette.zeytin)
             .accessibilityIdentifier("pantry-\(ingredient.name)")
-            if let line = Self.usageLine(used) {
-                Text(line).font(.footnote).foregroundStyle(.secondary).padding(.leading, 22)
-            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -135,15 +135,6 @@ struct PantryView: View {
             }
             Divider()
             Button("Sil", role: .destructive) { Task { await delete(ingredient) } }
-        }
-    }
-
-    /// "Kullanan tarif: <recipe>" for one recipe, "<n> tarifte kullanılıyor" for more.
-    static func usageLine(_ recipes: [Recipe]) -> String? {
-        switch recipes.count {
-        case 0: nil
-        case 1: "Kullanan tarif: \(recipes[0].name)"
-        default: "\(recipes.count) tarifte kullanılıyor"
         }
     }
 

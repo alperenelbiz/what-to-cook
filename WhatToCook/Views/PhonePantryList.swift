@@ -89,16 +89,10 @@ struct PhonePantryList: View {
 
     private func row(_ ingredient: Ingredient) -> some View {
         let present = isPresent(ingredient)
-        let used = present ? [] : model.usage(of: ingredient.id)
-        let line = PantryView.usageLine(used)
+        // No "used by" line under a missing ingredient (2026-12-01).
         return Toggle(isOn: Binding(get: { present },
                                     set: { value in Task { await model.setPresent(ingredient.id, value) } })) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ingredient.name).foregroundStyle(present ? .primary : .secondary)
-                if let line {
-                    Text(line).font(.footnote).foregroundStyle(.secondary)
-                }
-            }
+            Text(ingredient.name).foregroundStyle(present ? .primary : .secondary)
         }
         .tint(Palette.zeytin)
         .frame(minHeight: 44)

@@ -10,8 +10,8 @@ final class PantryUITests: XCTestCase {
         app.outlines.staticTexts["Kiler"].firstMatch.click()
         let maydanoz = app.checkBoxes["pantry-Maydanoz"]
         XCTAssertTrue(maydanoz.waitForExistence(timeout: 10))
-        // The usage line of a missing ingredient.
-        XCTAssertTrue(app.staticTexts["Kullanan tarif: Mercimek köftesi"].exists)
+        // No usage line under a missing ingredient (2026-12-01).
+        XCTAssertFalse(app.staticTexts["Kullanan tarif: Mercimek köftesi"].exists)
         maydanoz.click()
         app.checkBoxes["pantry-Taze soğan"].click()
         let checked = expectation(for: NSPredicate(format: "value == 1"),
