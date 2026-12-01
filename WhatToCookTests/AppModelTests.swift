@@ -118,6 +118,36 @@ struct AppModelTests {
         return (model, store)
     }
 
+    private func fixtureModel() async throws -> AppModel {
+        let snapshot = try await FolderStore(folder: try fixtureCopy("folder-basic")).load()
+        return (await model(snapshot)).0
+    }
+
+    @Test func modelUsageFollowsRecipeChanges() async throws {
+        let model = try await fixtureModel()
+        let maydanoz = FolderStoreTests.maydanoz
+        let before = model.usage(of: maydanoz).map(\.id)
+        let added = Recipe(id: "new", name: "Yeni", type: .main,
+                           lines: [IngredientLine(text: "1 demet", ingredientId: maydanoz)],
+                           created: Self.earlier, updated: Self.earlier)
+        await model.save(added, photo: nil)
+        let after = model.usage(of: maydanoz).map(\.id)
+        #expect(after.contains("new"))
+        #expect(after.count == before.count + 1)
+    }
+
+    @Test func modelReadinessFollowsPantry() async throws {
+        let model = try await fixtureModel()
+        let kofte = try #require(model.recipes[FolderStoreTests.kofte])
+        let before = model.readiness(of: kofte)
+        #expect(before.missing.contains { $0.id == FolderStoreTests.maydanoz })
+        #expect(before == Readiness.of(kofte, ingredients: model.ingredients, pantry: model.pantry))
+        await model.setPresent(FolderStoreTests.maydanoz, true)
+        let after = model.readiness(of: kofte)
+        #expect(after.missing.count == before.missing.count - 1)
+        #expect(after == Readiness.of(kofte, ingredients: model.ingredients, pantry: model.pantry))
+    }
+
     @Test func togglePersistsWithTimestamp() async {
         let (model, store) = await model(StoreSnapshot())
         await model.setPresent("x", true)

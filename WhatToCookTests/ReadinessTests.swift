@@ -105,4 +105,21 @@ struct ReadinessTests {
         #expect(Readiness.usage(of: "x", in: [r1, r2, r3]).map(\.id) == ["1"])
         #expect(Readiness.usage(of: "z", in: [r1, r2, r3]).isEmpty)
     }
+
+    @Test func usageIndexMatchesUsage() async throws {
+        let snapshot = try await FolderStore(folder: try fixtureCopy("folder-basic")).load()
+        var recipes = Array(snapshot.recipes.values)
+        recipes.append(recipe("dup", "Aaa", links: ["x", "x", nil]))
+        let index = Readiness.usageIndex(recipes)
+        let ids = Set(snapshot.ingredients.ingredients.map(\.id)).union(["x"])
+        for id in ids {
+            let expected = Set(Readiness.usage(of: id, in: recipes).map(\.id))
+            let actual = (index[id] ?? []).map(\.id)
+            #expect(Set(actual) == expected)
+            #expect(actual.count == expected.count)
+        }
+        #expect(index["x"]?.count == 1)
+        let names = (index.values.first(where: { $0.count > 1 }) ?? []).map(\.name)
+        #expect(names == names.sorted { TurkishText.compare($0, $1) == .orderedAscending })
+    }
 }

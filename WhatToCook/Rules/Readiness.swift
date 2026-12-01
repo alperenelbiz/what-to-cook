@@ -95,4 +95,17 @@ nonisolated enum Readiness {
     static func usage(of ingredientId: String, in recipes: [Recipe]) -> [Recipe] {
         recipes.filter { r in r.lines.contains { $0.ingredientId == ingredientId } }
     }
+
+    /// Ingredient id -> the recipes that link it, each recipe once, by name (`TurkishText.compare`). One pass over
+    /// the recipes; `usage(of:in:)` scans them for every ingredient.
+    static func usageIndex(_ recipes: some Collection<Recipe>) -> [String: [Recipe]] {
+        var index: [String: [Recipe]] = [:]
+        for recipe in recipes {
+            var seen = Set<String>()
+            for case let id? in recipe.lines.map(\.ingredientId) where seen.insert(id).inserted {
+                index[id, default: []].append(recipe)
+            }
+        }
+        return index.mapValues { $0.sorted { TurkishText.compare($0.name, $1.name) == .orderedAscending } }
+    }
 }

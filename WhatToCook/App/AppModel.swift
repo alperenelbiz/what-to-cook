@@ -6,11 +6,13 @@ import Observation
 @MainActor @Observable
 final class AppModel {
     /// Every ingredient by id, tombstones (`deleted`) included: the file needs them to merge. Views skip `deleted`.
-    private(set) var ingredients: [String: Ingredient] = [:]
-    private(set) var pantry: [String: PantryEntry] = [:]
+    private(set) var ingredients: [String: Ingredient] = [:] { didSet { dataChanged() } }
+    private(set) var pantry: [String: PantryEntry] = [:] { didSet { dataChanged() } }
     /// Every shopping item by id, removed ones (tombstones) included: the file needs them to merge. Views skip `removed`.
     private(set) var shopping: [String: ShoppingItem] = [:]
-    private(set) var recipes: [String: Recipe] = [:]
+    private(set) var recipes: [String: Recipe] = [:] {
+        didSet { usageCache = nil; dataChanged() }
+    }
     /// Files this run must not write, by path relative to the folder, with the Turkish reason.
     private(set) var readOnly: [String: String] = [:]
     /// Per recipe id, a number that grows whenever its photo file changed on disk or was replaced by a save: a view
@@ -37,6 +39,36 @@ final class AppModel {
         self.now = now
         self.undoWindow = undoWindow
         self.undoSleep = undoSleep
+    }
+
+    // MARK: Derived data
+
+    /// Grows whenever `recipes`, `pantry` or `ingredients` is assigned. The derived-data accessors read it, so a view
+    /// that calls them is re-rendered when the data changes; the caches themselves are not observed.
+    private var revision = 0
+    @ObservationIgnored private var usageCache: [String: [Recipe]]?
+    @ObservationIgnored private var readinessCache: [String: (lines: [IngredientLine], result: RecipeReadiness)] = [:]
+
+    private func dataChanged() {
+        revision += 1
+        readinessCache.removeAll(keepingCapacity: true)
+    }
+
+    /// The recipes that link `ingredientId`, by name (index built once per change of the recipes).
+    func usage(of ingredientId: String) -> [Recipe] {
+        _ = revision
+        if usageCache == nil { usageCache = Readiness.usageIndex(recipes.values) }
+        return usageCache?[ingredientId] ?? []
+    }
+
+    /// `Readiness.of` for the current data, computed once per recipe until the data changes. A cached result is
+    /// used only for the same lines, so a stale or edited copy of a recipe is never answered with another's result.
+    func readiness(of recipe: Recipe) -> RecipeReadiness {
+        _ = revision
+        if let hit = readinessCache[recipe.id], hit.lines == recipe.lines { return hit.result }
+        let result = Readiness.of(recipe, ingredients: ingredients, pantry: pantry)
+        readinessCache[recipe.id] = (recipe.lines, result)
+        return result
     }
 
     func imageVersion(_ recipeId: String) -> Int { imageVersions[recipeId, default: 0] }
@@ -421,7 +453,7 @@ final class AppModel {
 
     /// Returns the recipes that use the ingredient and changes nothing when there are any; otherwise writes a tombstone.
     func deleteIngredient(_ id: String) async -> [Recipe] {
-        let used = Readiness.usage(of: id, in: Array(recipes.values))
+        let used = usage(of: id)
         guard used.isEmpty else { return used }
         guard !isBlocked(FolderLayout.ingredientsName), var ingredient = ingredients[id] else { return [] }
         ingredient.deleted = true
