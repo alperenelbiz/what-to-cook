@@ -14,7 +14,8 @@ struct RecipePhoto: View {
 
     var body: some View {
         // A cache hit is read here, so a recycled row never flashes the placeholder.
-        let shown = picture ?? ThumbnailCache.get(cacheName)
+        let shown = picture ?? ThumbnailCache.shared.get(cacheName, modified: ThumbnailCache.modified(url))
+            .map { Image(decorative: $0, scale: 1) }
         ZStack {
             Rectangle().fill(.quaternary)
             if let shown {
@@ -25,19 +26,21 @@ struct RecipePhoto: View {
         }
         .task(id: Key(url: url, version: version)) {
             let name = cacheName
-            if let cached = ThumbnailCache.get(name) {
-                picture = cached
+            // The date is read before the decode: a file that changes meanwhile is decoded again at the next lookup.
+            let modified = ThumbnailCache.modified(url)
+            if let cached = ThumbnailCache.shared.get(name, modified: modified) {
+                picture = Image(decorative: cached, scale: 1)
                 return
             }
             picture = nil
-            if let cg = await Self.load(url, maxPixels: maxPixels), !Task.isCancelled {
-                ThumbnailCache.set(cg, for: name)
+            if let modified, let cg = await Self.load(url, maxPixels: maxPixels), !Task.isCancelled {
+                ThumbnailCache.shared.set(cg, modified: modified, for: name)
                 picture = Image(decorative: cg, scale: 1)
             }
         }
     }
 
-    private var cacheName: NSString { "\(url?.path ?? "")|\(version)|\(maxPixels)" as NSString }
+    private var cacheName: String { "\(url?.path ?? "")|\(version)|\(maxPixels)" }
 
     private struct Key: Hashable { let url: URL?; let version: Int }
 
@@ -52,24 +55,5 @@ struct RecipePhoto: View {
             ]
             return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         }.value
-    }
-}
-
-/// Decoded thumbnails by file path, image version and pixel size, so a row that scrolls back in does not decode again.
-private enum ThumbnailCache {
-    private final class Box { let image: CGImage; init(_ i: CGImage) { image = i } }
-    private static let cache: NSCache<NSString, Box> = {
-        let cache = NSCache<NSString, Box>()
-        cache.countLimit = 600
-        cache.totalCostLimit = 64 * 1024 * 1024
-        return cache
-    }()
-
-    static func get(_ name: NSString) -> Image? {
-        cache.object(forKey: name).map { Image(decorative: $0.image, scale: 1) }
-    }
-
-    static func set(_ image: CGImage, for name: NSString) {
-        cache.setObject(Box(image), forKey: name, cost: image.width * image.height * 4)
     }
 }

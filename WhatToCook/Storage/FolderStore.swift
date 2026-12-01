@@ -41,7 +41,7 @@ actor FolderStore: RecipeStore {
     /// When the last load listed `recipes/` for conflict versions: the listing costs about 0.7 ms per file in iCloud
     /// Drive, so it runs on the first load and then at most once every `conflictScanInterval`. In between, only the
     /// files read again (changed or new) are checked, one by one; an unchanged file that gains a conflict is settled at
-    /// the next listing.
+    /// the next listing (`AppModel.watch` schedules one load after that interval).
     private var lastConflictScan: Date?
     static let conflictScanInterval: TimeInterval = 60
     /// The listing of `recipes/`; tests pass one that marks real files cloud-only (dataless).
@@ -60,6 +60,7 @@ actor FolderStore: RecipeStore {
     // MARK: Loading
 
     func load() async throws -> StoreSnapshot {
+        let started = ContinuousClock.now
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             // A folder that is gone must not load as empty: the app would show nothing and its saves would fail.
@@ -86,20 +87,25 @@ actor FolderStore: RecipeStore {
         snapshot.recipes = loadRecipes(entries, in: recipesURL)
         snapshot.readOnly = readOnly
         snapshot.conflictBackups = backups
-        noteStep(of: snapshot)
+        noteStep(of: snapshot, since: started)
         return snapshot
     }
 
     /// The step-log lines of a load: the files that are only in iCloud now, the ones that arrived since the last load,
-    /// and the read itself. Kinds and counts only.
-    private func noteStep(of snapshot: StoreSnapshot) {
+    /// and the read itself. Kinds, counts and the duration only.
+    private func noteStep(of snapshot: StoreSnapshot, since started: ContinuousClock.Instant) {
         let missing = Set(readOnly.filter { $0.value == ReadOnlyReason.notDownloaded }.keys)
         let changes = Self.transitions(waiting: waiting, missing: missing, existing: existing)
         changes.notDownloaded.forEach { StepLog.note(.fileNotDownloaded($0)) }
         changes.arrived.forEach { StepLog.note(.fileArrived($0)) }
         waiting = missing
         StepLog.note(.folderRead(files: Self.downloadedEntryFiles(existing: existing, missing: missing),
-                                 recipes: snapshot.recipes.count))
+                                 recipes: snapshot.recipes.count, ms: Self.milliseconds(since: started)))
+    }
+
+    private nonisolated static func milliseconds(since start: ContinuousClock.Instant) -> Int {
+        let parts = (ContinuousClock.now - start).components
+        return Int(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000)
     }
 
     /// Which files turned cloud-only (in `missing`, not in `waiting`) and which arrived (in `waiting`, no longer
@@ -151,7 +157,8 @@ actor FolderStore: RecipeStore {
         // A clock that went back counts as due.
         let scanDue = lastConflictScan.map { date.timeIntervalSince($0) >= Self.conflictScanInterval || date < $0 } ?? true
         let flagged: Set<String>? = scanDue ? resolver.conflicted(recipesURL) : nil
-        if scanDue { lastConflictScan = date }
+        // A listing that failed does not start the window: the next load lists again.
+        if flagged != nil { lastConflictScan = date }
         let previous = recipeCache
         recipeCache = [:]
         var recipes: [String: Recipe] = [:]
@@ -561,8 +568,9 @@ nonisolated struct ConflictResolver: Sendable {
     var settle: @Sendable (_ url: URL, _ plan: ([(date: Date, data: Data)]) -> ConflictPlan, _ now: Date) throws -> URL?
     /// Merges an entry file's versions (nil from the merge: leave them); true when merged.
     var merge: @Sendable (_ url: URL, _ merge: ([Data]) -> Data?) throws -> Bool
-    /// The names of the files in a folder with unresolved conflict versions: only those are settled at a load.
-    var conflicted: @Sendable (_ folder: URL) -> Set<String>
+    /// The names of the files in a folder with unresolved conflict versions: only those are settled at a load. Nil when
+    /// the folder cannot be listed: that load checks each changed file on its own and the scan stays due.
+    var conflicted: @Sendable (_ folder: URL) -> Set<String>?
     /// Whether one file has unresolved conflict versions: the check of a changed file on a load without a listing.
     var hasConflicts: @Sendable (_ url: URL) -> Bool
 

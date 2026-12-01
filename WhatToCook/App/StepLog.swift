@@ -24,7 +24,7 @@ nonisolated enum StepLogEvent: Sendable, Equatable {
     /// The app's launch began.
     case launch
     /// A folder read ended: the data files and the recipes it found.
-    case folderRead(files: Int, recipes: Int)
+    case folderRead(files: Int, recipes: Int, ms: Int)
     /// The folder is gone or cannot be read.
     case folderMissing
     /// A known file of the folder is only an iCloud placeholder.
@@ -77,7 +77,8 @@ nonisolated enum StepLog {
     private static func parts(_ event: StepLogEvent) -> (String, [(String, String)]) {
         switch event {
         case .launch: ("launch", [])
-        case .folderRead(let files, let recipes): ("folder-read", [("files", count(files)), ("recipes", count(recipes))])
+        case .folderRead(let files, let recipes, let ms):
+            ("folder-read", [("files", count(files)), ("recipes", count(recipes)), ("ms", count(ms))])
         case .folderMissing: ("folder-missing", [])
         case .fileNotDownloaded(let file): ("file-not-downloaded", [("file", name(file))])
         case .fileArrived(let file): ("file-arrived", [("file", name(file))])

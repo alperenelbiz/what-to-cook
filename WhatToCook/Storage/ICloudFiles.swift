@@ -62,9 +62,10 @@ nonisolated enum ICloudFiles {
     }
 
     /// The names in `folder` iCloud reports with unresolved conflict versions, from one directory listing. A file that
-    /// is not ubiquitous has none.
-    @Sendable static func conflicted(in folder: URL) -> Set<String> {
-        Set(listed(folder, keys: [.ubiquitousItemHasUnresolvedConflictsKey]).compactMap { url, values in
+    /// is not ubiquitous has none. Nil when the folder cannot be listed (no answer, which is not "no conflicts").
+    @Sendable static func conflicted(in folder: URL) -> Set<String>? {
+        guard let items = listedOrNil(folder, keys: [.ubiquitousItemHasUnresolvedConflictsKey]) else { return nil }
+        return Set(items.compactMap { url, values in
             values?.ubiquitousItemHasUnresolvedConflicts == true ? url.lastPathComponent : nil
         })
     }
@@ -76,8 +77,12 @@ nonisolated enum ICloudFiles {
     }
 
     private static func listed(_ folder: URL, keys: [URLResourceKey]) -> [(URL, URLResourceValues?)] {
-        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys,
-                                                                 options: [])) ?? []
+        listedOrNil(folder, keys: keys) ?? []
+    }
+
+    private static func listedOrNil(_ folder: URL, keys: [URLResourceKey]) -> [(URL, URLResourceValues?)]? {
+        guard let urls = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys,
+                                                                      options: []) else { return nil }
         return urls.map { ($0, try? $0.resourceValues(forKeys: Set(keys))) }
     }
 

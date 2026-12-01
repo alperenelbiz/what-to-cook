@@ -10,7 +10,7 @@ struct StepLogTests {
 
     private static let samples: [StepLogEvent] = [
         .launch,
-        .folderRead(files: 3, recipes: 6),
+        .folderRead(files: 3, recipes: 6, ms: 120),
         .folderMissing,
         .fileNotDownloaded(.shopping),
         .fileNotDownloaded(.recipe),
@@ -44,7 +44,7 @@ struct StepLogTests {
     }
 
     @Test func theLinesSayTheirSteps() {
-        #expect(StepLog.line(.folderRead(files: 3, recipes: 6)) == "wtc: folder-read files=3 recipes=6")
+        #expect(StepLog.line(.folderRead(files: 3, recipes: 6, ms: 120)) == "wtc: folder-read files=3 recipes=6 ms=120")
         #expect(StepLog.line(.fileNotDownloaded(.shopping)) == "wtc: file-not-downloaded file=shopping")
         #expect(StepLog.line(.fileArrived(.recipe)) == "wtc: file-arrived file=recipe")
         #expect(StepLog.line(.backgroundSaveEnd(ms: 120)) == "wtc: background-save-end ms=120")
@@ -53,7 +53,7 @@ struct StepLogTests {
     }
 
     @Test func aCountIsNeverNegative() {
-        #expect(StepLog.line(.folderRead(files: -1, recipes: -5)) == "wtc: folder-read files=0 recipes=0")
+        #expect(StepLog.line(.folderRead(files: -1, recipes: -5, ms: -7)) == "wtc: folder-read files=0 recipes=0 ms=0")
         #expect(StepLog.line(.backgroundSaveEnd(ms: -3)) == "wtc: background-save-end ms=0")
     }
 

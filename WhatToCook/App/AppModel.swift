@@ -33,11 +33,18 @@ final class AppModel {
     /// Waits out the undo window; throws when cancelled. Tests inject one they end by hand.
     @ObservationIgnored private let undoSleep: @Sendable (Duration) async throws -> Void
 
+    /// How long after a burst with a recipe path `watch` loads once more: the store checks unchanged recipe files for
+    /// conflicts only every `FolderStore.conflictScanInterval`, so a conflict that arrived inside that window is settled
+    /// by this load. Tests shorten it.
+    @ObservationIgnored private let conflictFollowUp: Duration
+
     init(store: RecipeStore, now: @escaping () -> Date = Date.init, undoWindow: Duration = .seconds(4),
+         conflictFollowUp: Duration = .seconds(FolderStore.conflictScanInterval),
          undoSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.store = store
         self.now = now
         self.undoWindow = undoWindow
+        self.conflictFollowUp = conflictFollowUp
         self.undoSleep = undoSleep
     }
 
@@ -203,16 +210,25 @@ final class AppModel {
 
     /// Reloads on every change in the folder; a burst of events costs one reload.
     func watch() async {
-        var scheduled = false
+        var scheduled = false, followUpPending = false, burstHasRecipe = false
         for await path in store.changes() {
             noteImageChanged(path: path)
             // A photo alone changes only its version; every other path (or one we cannot classify) reloads.
             if path.hasPrefix(FolderLayout.imagesFolder + "/") { continue }
+            if path.hasPrefix(FolderLayout.recipesFolder + "/") { burstHasRecipe = true }
             if scheduled { continue }
             scheduled = true
             Task {
                 try? await Task.sleep(for: .milliseconds(300))
                 scheduled = false
+                let wantsFollowUp = burstHasRecipe && !followUpPending
+                burstHasRecipe = false
+                if wantsFollowUp { followUpPending = true }
+                await self.load()
+                guard wantsFollowUp else { return }
+                // One more load once the store's conflict-scan window has passed, at most one waiting at a time.
+                try? await Task.sleep(for: self.conflictFollowUp)
+                followUpPending = false
                 await self.load()
             }
         }

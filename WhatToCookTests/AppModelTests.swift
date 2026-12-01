@@ -22,10 +22,13 @@ actor FakeStore: RecipeStore {
     var loadCount = 0
     /// Paths `changes()` yields (then the stream finishes).
     nonisolated let changePaths: [String]
+    /// The wait before each path of `changePaths` after the first.
+    nonisolated let changeGap: Duration
 
-    init(_ snapshot: StoreSnapshot = StoreSnapshot(), changes: [String] = []) {
+    init(_ snapshot: StoreSnapshot = StoreSnapshot(), changes: [String] = [], changeGap: Duration = .zero) {
         self.snapshot = snapshot
         self.changePaths = changes
+        self.changeGap = changeGap
     }
 
     struct Failure: LocalizedError { var errorDescription: String? { "disk dolu" } }
@@ -88,10 +91,20 @@ actor FakeStore: RecipeStore {
     nonisolated func imageURL(_ name: String) -> URL { URL(fileURLWithPath: "/images/\(name)") }
 
     nonisolated func changes() -> AsyncStream<String> {
-        let paths = changePaths
+        let paths = changePaths, gap = changeGap
         return AsyncStream { continuation in
-            paths.forEach { continuation.yield($0) }
-            continuation.finish()
+            guard gap > .zero else {
+                paths.forEach { continuation.yield($0) }
+                continuation.finish()
+                return
+            }
+            Task {
+                for (index, path) in paths.enumerated() {
+                    if index > 0 { try? await Task.sleep(for: gap) }
+                    continuation.yield(path)
+                }
+                continuation.finish()
+            }
         }
     }
 }

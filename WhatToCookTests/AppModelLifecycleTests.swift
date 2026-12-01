@@ -87,6 +87,38 @@ struct AppModelLifecycleTests {
         #expect(model.imageVersion("x") == 1)
     }
 
+    /// The store checks unchanged recipe files for conflicts only every 60 s, so a burst with a `recipes/` path is
+    /// followed by one more load once that interval has passed (shortened here).
+    @Test func recipeBurstIsFollowedByOneLoadAfterTheInterval() async {
+        let store = FakeStore(StoreSnapshot(), changes: ["recipes/x.json"])
+        let model = AppModel(store: store, now: { Self.now }, conflictFollowUp: .milliseconds(400))
+        await model.watch()
+        await waitUntil { await store.loadCount >= 1 }
+        #expect(await store.loadCount == 1)
+        await waitUntil { await store.loadCount >= 2 }
+        try? await Task.sleep(for: .milliseconds(900))
+        #expect(await store.loadCount == 2)
+    }
+
+    @Test func pantryOnlyBurstHasNoFollowUp() async {
+        let store = FakeStore(StoreSnapshot(), changes: ["pantry.json"])
+        let model = AppModel(store: store, now: { Self.now }, conflictFollowUp: .milliseconds(200))
+        await model.watch()
+        await waitUntil { await store.loadCount >= 1 }
+        try? await Task.sleep(for: .milliseconds(900))
+        #expect(await store.loadCount == 1)
+    }
+
+    /// Two bursts inside the interval: each loads, but only one follow-up is waiting.
+    @Test func twoRecipeBurstsInsideTheIntervalHaveOneFollowUp() async {
+        let store = FakeStore(StoreSnapshot(), changes: ["recipes/a.json", "recipes/b.json"], changeGap: .milliseconds(500))
+        let model = AppModel(store: store, now: { Self.now }, conflictFollowUp: .milliseconds(1000))
+        await model.watch()
+        // Loads at about 0.3 s and 0.8 s; the single follow-up at about 1.3 s; a second one would come at about 1.8 s.
+        try? await Task.sleep(for: .milliseconds(2600))
+        #expect(await store.loadCount == 3)
+    }
+
     @Test func reloadWithoutChangesKeepsCollections() async {
         var snapshot = StoreSnapshot()
         snapshot.ingredients = IngredientsFile(ingredients: [Ingredient(id: "a", name: "Un", category: .carb, changed: Self.earlier)])

@@ -622,6 +622,30 @@ struct FolderStoreTests {
         #expect(after.readOnly.isEmpty)
     }
 
+    /// A conflict listing that fails (nil) does not start the 60 s window: the next load lists again, and on the
+    /// load that failed a changed file got its own check (it is settled there, as inside the window).
+    @Test func failedConflictListingDoesNotStartTheWindow() async throws {
+        let folder = try fixtureCopy("folder-basic"), file = folder.appending(path: "recipes/\(Self.kofte).json")
+        let extra = try editedRecipe(folder, id: Self.kofte) { $0.name = "Öteki cihaz"; $0.updated = Self.now }
+        let calls = ResolverCalls(), clock = TestClock(Self.now)
+        let base = switchedResolver(for: file, extra: extra, calls: calls)
+        let failing = ConflictResolver(
+            settle: base.settle, merge: base.merge,
+            conflicted: { folder in _ = base.conflicted(folder); return nil },
+            hasConflicts: base.hasConflicts)
+        let store = FolderStore(folder: folder, now: clock.now, resolver: failing)
+        _ = try await store.load()
+        #expect(calls.listings == 1)
+        // The file changes and gains a conflict; the listing fails again: the file is checked on its own.
+        try editedRecipe(folder, id: Self.kofte) { $0.note = "Bu cihazda değişti" }.write(to: file)
+        calls.isOn = true
+        clock.advance(1)
+        let snapshot = try await store.load()
+        #expect(calls.listings == 2)
+        #expect(calls.settledNames == [file.lastPathComponent])
+        #expect(snapshot.recipes[Self.kofte]?.name == "Öteki cihaz")
+    }
+
     /// Inside the 60 s window a file that changed is checked for conflicts on its own: settled before it is read, the
     /// backup reported, and not cached (the next load reads it again).
     @Test func changedConflictedFileInsideWindowIsSettled() async throws {

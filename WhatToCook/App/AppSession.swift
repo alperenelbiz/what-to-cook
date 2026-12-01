@@ -80,6 +80,8 @@ final class AppSession {
 
     private func activate(_ folder: URL) async {
         watching?.cancel()
+        // Image versions start at 0 again for the new model: no thumbnail of the old one may be shown for them.
+        ThumbnailCache.shared.removeAll()
         #if DEBUG
         let undoSeconds = LaunchOptions(arguments: CommandLine.arguments).undoSeconds
         let next = undoSeconds.map { AppModel(store: FolderStore(folder: folder), undoWindow: .seconds($0)) }
