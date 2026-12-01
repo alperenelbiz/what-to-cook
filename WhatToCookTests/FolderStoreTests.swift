@@ -428,7 +428,8 @@ struct FolderStoreTests {
             },
             conflicted: { folder in
                 UserFolder.isSameFolder(folder, target.deletingLastPathComponent()) ? [target.lastPathComponent] : []
-            })
+            },
+            hasConflicts: { url in UserFolder.isSameFolder(url, target) })
     }
 
     /// Spec 7.2, "the app says so once": a recipe conflict settled by the load is reported with its backup's path.
@@ -539,9 +540,12 @@ struct FolderStoreTests {
         #expect(Set(snapshot.recipes.keys) == [Self.kofte])
         #expect(snapshot.readOnly.isEmpty)
         #expect(await store.recipeReads == reads)
-        // Its file is gone: a save creates it again (a file that arrived meanwhile would not be replaced).
+        // Its file is gone from what the store knows: a file of that name that arrives now is not replaced by a save.
+        let arrived = try editedRecipe(folder, id: Self.kofte) { $0.id = Self.corba; $0.name = "Öteki cihazdan" }
+        try arrived.write(to: folder.appending(path: "recipes/\(Self.corba).json"))
         let recipe = Recipe(id: Self.corba, name: "Yeni", type: .soup, created: Self.now, updated: Self.now)
-        try await store.saveRecipe(recipe)
+        await #expect(throws: FileError.appeared) { try await store.saveRecipe(recipe) }
+        #expect(try Data(contentsOf: folder.appending(path: "recipes/\(Self.corba).json")) == arrived)
     }
 
     @Test func addedFileAppears() async throws {
@@ -578,27 +582,116 @@ struct FolderStoreTests {
         #expect(try Data(contentsOf: folder.appending(path: "recipes/r-bad.json")) == Data("not json".utf8))
     }
 
-    /// A recipe that gains an iCloud conflict between two loads, its file unchanged here: the flagged set, not the
-    /// cache, decides. It is settled, and the backup is reported.
+    /// A resolver over `fakeResolver(for: file, …)` whose conflict is on only while `calls.isOn`, and which records
+    /// every folder listing and every settle.
+    private func switchedResolver(for file: URL, extra: Data, calls: ResolverCalls) -> ConflictResolver {
+        let base = fakeResolver(for: file, extra: extra, now: Self.now)
+        return ConflictResolver(
+            settle: { url, plan, now in calls.settled(url.lastPathComponent); return try base.settle(url, plan, now) },
+            merge: base.merge,
+            conflicted: { folder in calls.listed(); return calls.isOn ? base.conflicted(folder) : [] },
+            hasConflicts: { url in calls.isOn && base.hasConflicts(url) })
+    }
+
+    /// A recipe that gains an iCloud conflict between two loads, its file unchanged here: the cache keeps it inside the
+    /// 60 s window (no listing); the first load after the window lists the folder, and the flagged set, not the cache,
+    /// decides. It is settled, and the backup is reported.
     @Test func conflictedUnchangedFileIsSettled() async throws {
         let folder = try fixtureCopy("folder-basic"), file = folder.appending(path: "recipes/\(Self.kofte).json")
         let extra = try editedRecipe(folder, id: Self.kofte) { $0.name = "Mercimek köftesi (öteki cihaz)"; $0.updated = Self.now }
-        let flagged = ResolverCalls(), base = fakeResolver(for: file, extra: extra, now: Self.now)
-        let resolver = ConflictResolver(
-            settle: { url, plan, now in flagged.settled(url.lastPathComponent); return try base.settle(url, plan, now) },
-            merge: base.merge,
-            conflicted: { folder in flagged.isOn ? base.conflicted(folder) : [] })
-        let store = FolderStore(folder: folder, now: { Self.now }, resolver: resolver)
+        let calls = ResolverCalls(), clock = TestClock(Self.now)
+        let store = FolderStore(folder: folder, now: clock.now,
+                                resolver: switchedResolver(for: file, extra: extra, calls: calls))
         let first = try await store.load()
         #expect(first.conflictBackups.isEmpty)
-        #expect(flagged.settledNames.isEmpty)
-        flagged.isOn = true
-        let second = try await store.load()
-        #expect(flagged.settledNames == [file.lastPathComponent])
-        let backup = "recipes/" + CoordinatedFiles.conflictName(for: file, at: Self.now)
-        #expect(second.conflictBackups == [backup])
-        #expect(second.recipes[Self.kofte]?.name == "Mercimek köftesi (öteki cihaz)")
-        #expect(second.readOnly.isEmpty)
+        #expect(calls.settledNames.isEmpty)
+        #expect(calls.listings == 1)
+        calls.isOn = true
+        clock.advance(59)
+        let inside = try await store.load()
+        #expect(calls.listings == 1)
+        #expect(calls.settledNames.isEmpty)
+        #expect(inside.recipes[Self.kofte]?.name == "Mercimek köftesi")
+        clock.advance(1)
+        let after = try await store.load()
+        #expect(calls.listings == 2)
+        #expect(calls.settledNames == [file.lastPathComponent])
+        let backup = "recipes/" + CoordinatedFiles.conflictName(for: file, at: clock.now())
+        #expect(after.conflictBackups == [backup])
+        #expect(after.recipes[Self.kofte]?.name == "Mercimek köftesi (öteki cihaz)")
+        #expect(after.readOnly.isEmpty)
+    }
+
+    /// Inside the 60 s window a file that changed is checked for conflicts on its own: settled before it is read, the
+    /// backup reported, and not cached (the next load reads it again).
+    @Test func changedConflictedFileInsideWindowIsSettled() async throws {
+        let folder = try fixtureCopy("folder-basic"), file = folder.appending(path: "recipes/\(Self.kofte).json")
+        let extra = try editedRecipe(folder, id: Self.kofte) { $0.name = "Öteki cihaz"; $0.updated = Self.now }
+        let calls = ResolverCalls(), clock = TestClock(Self.now)
+        let store = FolderStore(folder: folder, now: clock.now,
+                                resolver: switchedResolver(for: file, extra: extra, calls: calls))
+        _ = try await store.load()
+        try editedRecipe(folder, id: Self.kofte) { $0.note = "Bu cihazda değişti" }.write(to: file)
+        calls.isOn = true
+        clock.advance(10)
+        let reads = await store.recipeReads
+        let snapshot = try await store.load()
+        #expect(calls.listings == 1)
+        #expect(calls.settledNames == [file.lastPathComponent])
+        #expect(snapshot.conflictBackups == ["recipes/" + CoordinatedFiles.conflictName(for: file, at: clock.now())])
+        #expect(snapshot.recipes[Self.kofte]?.name == "Öteki cihaz")
+        #expect(await store.recipeReads == reads + 1)
+        calls.isOn = false
+        clock.advance(10)
+        _ = try await store.load()
+        #expect(await store.recipeReads == reads + 2)
+    }
+
+    /// The other device's clock is behind: a rewrite with an earlier modification date and the same size is read again.
+    @Test func earlierDateIsReread() async throws {
+        let folder = try fixtureCopy("folder-basic"), store = store(folder)
+        let file = folder.appending(path: "recipes/\(Self.kofte).json")
+        _ = try await store.load()
+        let reads = await store.recipeReads
+        let before = try Data(contentsOf: file)
+        let after = Data(String(decoding: before, as: UTF8.self)
+            .replacingOccurrences(of: "Mercimek köftesi", with: "Mercimek köftesI").utf8)
+        try after.write(to: file)
+        let date = try #require(try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        try FileManager.default.setAttributes([.modificationDate: date.addingTimeInterval(-3600)], ofItemAtPath: file.path)
+        let snapshot = try await store.load()
+        #expect(await store.recipeReads == reads + 1)
+        #expect(snapshot.recipes[Self.kofte]?.name == "Mercimek köftesI")
+    }
+
+    /// A recipe iCloud evicts (a dataless file under its real name, the iPhone's usual form): read-only, left out of
+    /// `recipes`, not read, dropped from the cache, and no batch read while it is away (an added file is read alone).
+    @Test func datalessFileIsNotRead() async throws {
+        let folder = try fixtureCopy("folder-basic"), marks = CloudOnlyMarks()
+        let store = FolderStore(folder: folder, now: { Self.now }, resolver: .files, listing: { url in
+            ICloudFiles.entries(of: url).map { entry in
+                FolderEntry(name: entry.name, modified: entry.modified, size: entry.size,
+                            cloudOnly: marks.check(url.appending(path: entry.name)))
+            }
+        })
+        _ = try await store.load()
+        let reads = await store.recipeReads, batches = await store.batchReads
+        #expect(batches == 1)
+        marks.set(["\(Self.corba).json"])
+        let added = "7a6f0c2e-5d1b-4e8a-b3c4-2a1b0c9d8e03"
+        try editedRecipe(folder, id: Self.kofte) { $0.id = added }.write(to: folder.appending(path: "recipes/\(added).json"))
+        let snapshot = try await store.load()
+        #expect(snapshot.readOnly == ["recipes/\(Self.corba).json": ReadOnlyReason.notDownloaded])
+        #expect(Set(snapshot.recipes.keys) == [Self.kofte, added])
+        #expect(await store.recipeReads == reads + 1)
+        #expect(await store.batchReads == batches)
+        await #expect(throws: FileError.notRewritable(newerVersion: false)) { try await store.deleteRecipe(id: Self.corba) }
+        // It arrives with the same date and size: it left the cache, so it is read again.
+        marks.set([])
+        let back = try await store.load()
+        #expect(back.recipes[Self.corba]?.name == "Mercimek çorbası")
+        #expect(back.readOnly.isEmpty)
+        #expect(await store.recipeReads == reads + 2)
     }
 
     /// A placeholder that appears between two loads is read-only, left out of `recipes`, and never read; the unchanged
@@ -869,4 +962,20 @@ final class ResolverCalls: @unchecked Sendable {
     var settledNames: [String] { lock.withLock { names } }
 
     func settled(_ name: String) { lock.withLock { names.append(name) } }
+
+    private var listingCount = 0
+    var listings: Int { lock.withLock { listingCount } }
+    func listed() { lock.withLock { listingCount += 1 } }
+}
+
+/// A clock a test moves by hand.
+final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var date: Date
+
+    init(_ date: Date) { self.date = date }
+
+    func advance(_ seconds: TimeInterval) { lock.withLock { date = date.addingTimeInterval(seconds) } }
+
+    var now: @Sendable () -> Date { { [self] in lock.withLock { date } } }
 }

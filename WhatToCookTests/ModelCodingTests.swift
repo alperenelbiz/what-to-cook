@@ -108,4 +108,30 @@ struct ModelCodingTests {
             try ModelCoding.decoder().decode(Ingredient.self, from: Data(json.utf8))
         }
     }
+
+    /// Both date forms the folder holds decode to the right instant, and encode back in the fractional form, on many
+    /// threads at once (the formatters are shared).
+    @Test func datesRoundTripInBothForms() async throws {
+        struct Stamp: Codable, Equatable { let at: Date }
+        let plain = Data(#"{"at":"2026-11-30T10:00:00Z"}"#.utf8), fractional = Data(#"{"at":"2026-11-30T10:00:00.123Z"}"#.utf8)
+        let base = Date(timeIntervalSince1970: 1_796_032_800)
+        @Sendable func encodedAt(_ stamp: Stamp) throws -> String? {
+            (try JSONSerialization.jsonObject(with: ModelCoding.encoder().encode(stamp)) as? [String: Any])?["at"] as? String
+        }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    for _ in 0..<50 {
+                        let a = try ModelCoding.decoder().decode(Stamp.self, from: plain)
+                        let b = try ModelCoding.decoder().decode(Stamp.self, from: fractional)
+                        #expect(a.at == base)
+                        #expect(abs(b.at.timeIntervalSince(base) - 0.123) < 0.0005)
+                        #expect(try encodedAt(a) == "2026-11-30T10:00:00.000Z")
+                        #expect(try encodedAt(b) == "2026-11-30T10:00:00.123Z")
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+    }
 }

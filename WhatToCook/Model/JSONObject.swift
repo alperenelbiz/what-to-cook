@@ -71,6 +71,12 @@ extension Encoder {
 
 /// The one JSON configuration of the app: ISO 8601 UTC dates, stable key order.
 nonisolated enum ModelCoding {
+    /// One shared formatter per form: making one costs about as much as decoding a whole recipe, and
+    /// `ISO8601DateFormatter` is thread-safe (Apple's documentation), though not marked `Sendable`. Neither is changed
+    /// after it is made.
+    private nonisolated(unsafe) static let fractionalFormatter = makeFormatter(fractional: true)
+    private nonisolated(unsafe) static let plainFormatter = makeFormatter(fractional: false)
+
     private static func makeFormatter(fractional: Bool) -> ISO8601DateFormatter {
         let f = ISO8601DateFormatter()
         f.timeZone = TimeZone(identifier: "UTC")
@@ -84,8 +90,7 @@ nonisolated enum ModelCoding {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .custom { decoder in
             let text = try decoder.singleValueContainer().decode(String.self)
-            if let date = makeFormatter(fractional: true).date(from: text)
-                ?? makeFormatter(fractional: false).date(from: text) {
+            if let date = fractionalFormatter.date(from: text) ?? plainFormatter.date(from: text) {
                 return date
             }
             throw DecodingError.dataCorrupted(.init(
@@ -99,7 +104,7 @@ nonisolated enum ModelCoding {
         e.outputFormatting = [.sortedKeys, .prettyPrinted]
         e.dateEncodingStrategy = .custom { date, encoder in
             var c = encoder.singleValueContainer()
-            try c.encode(makeFormatter(fractional: true).string(from: date))
+            try c.encode(fractionalFormatter.string(from: date))
         }
         return e
     }

@@ -69,6 +69,12 @@ nonisolated enum ICloudFiles {
         })
     }
 
+    /// Whether iCloud reports unresolved conflict versions of the file at `url` (the key `conflicted` lists).
+    @Sendable static func hasConflicts(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.ubiquitousItemHasUnresolvedConflictsKey]))?.ubiquitousItemHasUnresolvedConflicts
+            == true
+    }
+
     private static func listed(_ folder: URL, keys: [URLResourceKey]) -> [(URL, URLResourceValues?)] {
         let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys,
                                                                  options: [])) ?? []
